@@ -5,6 +5,8 @@ import getpass
 import subprocess
 import sys
 import time
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import UUID
 
 import requests
@@ -305,6 +307,39 @@ def check_route_geometry(client, email, route_id):
             print(f'{key}: {old_stats[key]} -> {stats[key]}')
 
 
+def check_route_visibility(client, email, route_id):
+    verify_account(client, email)
+    folder_id = disposable_folder_id(client)
+    before = client.get('routes', route_id)
+    if (before.get('name') != 'Codex disposable route (Python route rename)'
+            or before.get('notes') != 'Python v3 route notes PATCH test'
+            or before.get('parent_folder_id') != folder_id
+            or before.get('archived') is not False):
+        raise GaiaError('Expected the disposable route in the test folder.')
+
+    visibility = (before.get('public'), before.get('privacy_level'))
+    if visibility == (False, 'private'):
+        client.set_route_public(route_id, True)
+    elif visibility != (True, 'public'):
+        raise GaiaError('The disposable route has unexpected visibility.')
+
+    after = client.get('routes', route_id)
+    if (after.get('public') is not True
+            or after.get('privacy_level') != 'public'
+            or after.get('parent_folder_id') != folder_id
+            or after.get('geometry') != before.get('geometry')):
+        raise GaiaError(
+            'Route visibility, folder or geometry did not read back.')
+    print(f'GET verified public route {after["id"]} in folder {folder_id}.')
+
+    with requests.Session() as anonymous, TemporaryDirectory() as temp_dir:
+        anonymous.trust_env = False
+        GaiaV3(anonymous).save_route_gpx(
+            route_id, Path(temp_dir) / 'disposable-route.gpx')
+    print('Route-only GPX downloaded without login.')
+    print(GaiaV3.route_gpx_url(route_id))
+
+
 def check_route_move(client, email, route_id):
     verify_account(client, email)
     folder_id = disposable_folder_id(client)
@@ -501,6 +536,9 @@ def main():
     edits.add_argument('--test-waypoint-coordinates', type=UUID,
                        metavar='WAYPOINT_ID',
                        help='Update coordinates on the disposable waypoint')
+    edits.add_argument('--test-route-visibility', type=UUID,
+                       metavar='ROUTE_ID',
+                       help='Publish and verify the disposable route')
     args = parser.parse_args()
     if not sys.stdin.isatty():
         sys.exit('Run in an interactive terminal.')
@@ -521,6 +559,7 @@ def main():
                     or args.test_waypoint_create
                     or args.test_waypoint_coordinates
                     or args.test_folder_create_rename or args.test_folder_move
+                    or args.test_route_visibility
                     or args.test_route_geometry
                     or args.test_route_move or args.test_route_edit
                     or args.test_waypoint_notes
@@ -558,6 +597,10 @@ def main():
                     return
                 if args.test_route_move:
                     check_route_move(client, email, args.test_route_move)
+                    return
+                if args.test_route_visibility:
+                    check_route_visibility(
+                        client, email, args.test_route_visibility)
                     return
                 if args.test_route_geometry:
                     check_route_geometry(client, email,

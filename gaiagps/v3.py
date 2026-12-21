@@ -310,6 +310,13 @@ class GaiaV3:
             raise TypeError('Expected notes as a string')
         return self._patch_route(route_id, 'notes', notes, 'route notes')
 
+    def set_route_public(self, route_id, public):
+        """Set a route's public flag and return the updated record."""
+        if not isinstance(public, bool):
+            raise TypeError('Expected public as a boolean')
+        return self._patch_route(route_id, 'public', public,
+                                 'route visibility')
+
     def move_route(self, route_id, folder_id):
         """Move a route to a folder, or to the top level with None."""
         target = None if folder_id is None else str(UUID(str(folder_id)))
@@ -337,6 +344,8 @@ class GaiaV3:
         data = self._json_response(response)
         if field == 'geometry':
             confirmed = self._matches_route(data, value['coordinates'])
+        elif field == 'public':
+            confirmed = data.get('public') is value
         else:
             confirmed = field in data and data[field] == value
         if data.get('id') != uid or not confirmed:

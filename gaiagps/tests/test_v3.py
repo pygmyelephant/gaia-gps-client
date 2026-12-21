@@ -467,6 +467,32 @@ class TestV3Unit(unittest.TestCase):
                 self.client.update_waypoint_coordinates(POINT, lon, lat)
         self.session.patch.assert_not_called()
 
+    def test_set_route_public_sends_captured_patch(self):
+        self.session.cookies = requests.cookies.RequestsCookieJar()
+        self.session.cookies.set('csrftoken', 'sample',
+                                 domain='www.gaiagps.com', secure=True)
+        for public in (True, False):
+            with self.subTest(public=public):
+                updated = dict(LINE, public=public)
+                self.session.patch.return_value = response(updated)
+                self.assertEqual(self.client.set_route_public(ROUTE, public),
+                                 updated)
+                self.session.patch.assert_called_with(
+                    f'https://www.gaiagps.com/api/v3/routes/{ROUTE}/',
+                    json={'id': ROUTE, 'public': public},
+                    headers={'X-CSRFToken': 'sample',
+                             'Origin': 'https://www.gaiagps.com',
+                             'Referer': 'https://www.gaiagps.com/map/'},
+                    timeout=(5, 30), allow_redirects=False)
+        self.session.patch.return_value = response(dict(LINE, public=False))
+        with self.assertRaisesRegex(GaiaError, 'route visibility'):
+            self.client.set_route_public(ROUTE, True)
+
+    def test_set_route_public_requires_boolean(self):
+        with self.assertRaises(TypeError):
+            self.client.set_route_public(ROUTE, 1)
+        self.session.patch.assert_not_called()
+
 
 class TestRouteCreationUnit(unittest.TestCase):
     def setUp(self):

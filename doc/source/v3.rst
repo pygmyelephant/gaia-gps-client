@@ -256,3 +256,14 @@ moves the pin to coordinates in degrees. It sends the waypoint ID and
 Point geometry to ``PATCH /api/v3/waypoints/{id}/`` and checks the
 returned ID and coordinates. Use ``gaia.get("waypoints", waypoint_id)``
 to read the saved coordinates and parent folder.
+
+
+Editing route visibility
+-----------------------
+
+``gaia.set_route_public(route_id, True)`` publishes a route.
+Pass ``False`` to clear the public flag. The method sends the route ID and
+``public`` to ``PATCH /api/v3/routes/{id}/`` and checks the returned ID
+and flag. Read the route by GET to confirm its visibility and folder.
+Before sharing its GPX link with clients, verify the download from a
+fresh session without Gaia cookies.
