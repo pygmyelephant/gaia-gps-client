@@ -3,7 +3,9 @@
 from datetime import datetime, timezone
 from http.cookies import SimpleCookie
 from math import isfinite
+from pathlib import Path
 from uuid import UUID, uuid4
+from xml.etree import ElementTree
 
 import requests
 from requests.cookies import get_cookie_header
@@ -78,6 +80,45 @@ class GaiaV3:
         if data.get('id') != uid:
             raise GaiaError('Unexpected object ID')
         return data
+
+    @staticmethod
+    def route_gpx_url(route_id):
+        """Return Gaia's direct GPX download URL for a route UUID."""
+        uid = str(UUID(str(route_id)))
+        return f'https://www.gaiagps.com/api/objects/route/{uid}.gpx/'
+
+    def save_route_gpx(self, route_id, destination):
+        """Save Gaia's route-only GPX to a new file and return its Path."""
+        url = self.route_gpx_url(route_id)
+        try:
+            response = self._session.get(
+                url, timeout=self.timeout, allow_redirects=False)
+        except requests.RequestException:
+            raise GaiaError('Gaia GPX download failed') from None
+        self._check_status(response, 200)
+        data = response.content
+        try:
+            root = ElementTree.fromstring(data)
+        except ElementTree.ParseError:
+            raise GaiaError('Expected a GPX file from Gaia') from None
+
+        namespaces = ('{http://www.topografix.com/GPX/1/1}',
+                      '{http://www.topografix.com/GPX/1/0}')
+        namespace = next((ns for ns in namespaces if root.tag == ns + 'gpx'),
+                         None)
+        if namespace is None:
+            raise GaiaError('Expected a GPX file from Gaia')
+        routes = root.findall(namespace + 'rte')
+        if (len(routes) != 1
+                or routes[0].find(namespace + 'rtept') is None
+                or root.find(namespace + 'trk') is not None
+                or root.find(namespace + 'wpt') is not None):
+            raise GaiaError('Expected one route without tracks or waypoints')
+
+        path = Path(destination)
+        with path.open('xb') as output:
+            output.write(data)
+        return path
 
     def get_folder_summary(self, folder_id):
         """Read the legacy folder summary, including its parent in folder."""

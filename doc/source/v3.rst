@@ -19,14 +19,6 @@ following capabilities are outside the current development scope:
 This scope applies to the v3 client. See the README for the original
 GaiaClient and CLI commands.
 
-Planned features
-----------------
-
-* Export a single Gaia route as a GPX file containing only that route.
-* Retrieve Gaia's GPX download link for a single route for storage in
-  the CRM. Verify whether the link requires authentication or expires
-  before using it as a persistent CRM reference.
-
 Example
 -------
 
@@ -122,7 +114,7 @@ Only complete entries were examined. Keep HARs outside the repository.
 
 Other observed paths include ``user/``, ``map-sources/catalog/``,
 ``adventure-modes/`` and a redirect from ``photos/{uuid}/image/``.
-These are outside the client. No direct file export contract was verified.
+These are outside the client.
 
 Editing waypoint notes
 ----------------------
@@ -236,3 +228,21 @@ Read the route by GET to confirm its folder and inspect the saved
 statistics. In the live endpoint edit, the first GET showed a new distance,
 while ascent and descent were unchanged in both the first GET and a second
 GET five seconds later.
+
+
+Downloading a route as GPX
+--------------------------
+
+``GaiaV3.route_gpx_url(route_id)`` builds the direct Gaia download URL
+from the route UUID. The URL can be stored in a CRM for a public route.
+A route's visibility controls anonymous access. Verify client access
+with a cookie-free session before sharing the URL.
+
+``gaia.save_route_gpx(route_id, destination)`` downloads the file using
+the caller's session and verifies that the GPX contains one route and
+no tracks or standalone waypoints. It preserves Gaia's original bytes
+and returns the destination path. Use a new destination filename.
+
+A public disposable route was verified to return HTTP 200 without
+cookies or redirects. Gaia's response cache headers do not establish
+how long it will keep the URL available.

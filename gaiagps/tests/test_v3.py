@@ -1,6 +1,8 @@
 """Synthetic fixtures based on Gaia's observed response shapes."""
 
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import UUID
 from unittest.mock import Mock, patch
 
@@ -42,6 +44,39 @@ class TestV3Unit(unittest.TestCase):
     def setUp(self):
         self.session = Mock(spec=requests.Session)
         self.client = GaiaV3(self.session)
+
+    def test_route_gpx_download_saves_original_bytes(self):
+        uid = UUID(ROUTE)
+        url = f'https://www.gaiagps.com/api/objects/route/{uid}.gpx/'
+        self.assertEqual(self.client.route_gpx_url(uid), url)
+        self.session.get.assert_not_called()
+        gpx = (b'<gpx xmlns="http://www.topografix.com/GPX/1/1">'
+               b'<rte><rtept lat="0" lon="0"/></rte></gpx>')
+        self.session.get.return_value = Mock(status_code=200, content=gpx)
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / 'route.gpx'
+            self.assertEqual(self.client.save_route_gpx(uid, path), path)
+            self.assertEqual(path.read_bytes(), gpx)
+            with self.assertRaises(FileExistsError):
+                self.client.save_route_gpx(uid, path)
+        self.session.get.assert_called_with(
+            url, timeout=(5, 30), allow_redirects=False)
+
+    def test_route_gpx_rejects_errors_and_files_with_other_objects(self):
+        with self.assertRaises(ValueError):
+            self.client.route_gpx_url('../')
+        bad_gpx = (b'<gpx xmlns="http://www.topografix.com/GPX/1/1">'
+                   b'<rte><rtept lat="0" lon="0"/></rte><trk/></gpx>')
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / 'route.gpx'
+            for status, data in ((403, b''), (200, b'<html/>'),
+                                 (200, bad_gpx), (200, b'broken xml')):
+                with self.subTest(status=status, data=data):
+                    self.session.get.return_value = Mock(
+                        status_code=status, content=data)
+                    with self.assertRaises(GaiaError):
+                        self.client.save_route_gpx(ROUTE, path)
+                    self.assertFalse(path.exists())
 
     def test_pagination(self):
         self.session.get.side_effect = [
