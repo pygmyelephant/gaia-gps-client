@@ -4,6 +4,7 @@ import argparse
 import getpass
 import subprocess
 import sys
+from uuid import UUID
 
 import requests
 
@@ -40,12 +41,17 @@ def check(client, email):
         print(f'{kind}: sample detail passed')
 
 
-def check_route_create(client, email):
-    verify_account(client, email)
+def disposable_folder_id(client):
     folder_ids = {row['id'] for row in client.items('folders')
                   if row.get('name') == 'Codex Gaia write test 2026-12-18'}
     if len(folder_ids) != 1:
         raise GaiaError('Expected exactly one disposable folder')
+    return next(iter(folder_ids))
+
+
+def check_route_create(client, email):
+    verify_account(client, email)
+    disposable_folder_id(client)
     name = 'Codex disposable route (Python create)'
     if any(row.get('name') == name for row in client.items('routes')):
         raise GaiaError('Test route already exists. No POST sent.')
@@ -62,6 +68,40 @@ def check_route_create(client, email):
             or not (detail.get('stats') or {}).get('distance')):
         raise GaiaError('Check the created route. GET verification failed.')
     print('Route privacy, metadata, geometry and distance verified by GET.')
+
+
+def check_route_move(client, email, route_id):
+    verify_account(client, email)
+    folder_id = disposable_folder_id(client)
+    before = client.get('routes', route_id)
+    expected = {
+        'name': 'Codex disposable route (Python create)',
+        'notes': 'Python v3 POST test',
+        'public': False,
+        'privacy_level': 'private',
+        'archived': False,
+        'sync_to_mobile': False,
+    }
+    if any(before.get(k) != v for k, v in expected.items()):
+        raise GaiaError('Disposable route identity or privacy differs.')
+    if 'parent_folder_id' not in before:
+        raise GaiaError('Could not determine the current route folder.')
+    if before['parent_folder_id'] == folder_id:
+        print(f'Disposable route is already in test folder {folder_id}, '
+              'verified by GET.')
+        return
+    if before['parent_folder_id'] is not None:
+        raise GaiaError('Disposable route is in a different folder.')
+
+    client.move_route(route_id, folder_id)
+    after = client.get('routes', route_id)
+    if (after.get('parent_folder_id') != folder_id
+            or any(after.get(k) != v for k, v in expected.items())
+            or after.get('geometry') != before.get('geometry')):
+        raise GaiaError('Route move GET verification failed. '
+                        'Check the route.')
+    print(f'Disposable route moved into test folder {folder_id} and '
+          'verified by GET. Metadata, privacy and geometry match.')
 
 
 def check_waypoint_edit(client, email, *, rename=False, move=False,
@@ -207,6 +247,8 @@ def main():
                        help='Archive and restore the disposable waypoint')
     edits.add_argument('--test-route-create', action='store_true',
                        help='Create and verify one private top-level route')
+    edits.add_argument('--test-route-move', type=UUID, metavar='ROUTE_ID',
+                       help='Move the disposable route into the test folder')
     args = parser.parse_args()
     if not sys.stdin.isatty():
         sys.exit('Run in an interactive terminal.')
@@ -223,7 +265,8 @@ def main():
                             path='/', secure=True)
         try:
             client = GaiaV3(session)
-            if (args.test_route_create or args.test_waypoint_notes
+            if (args.test_route_create or args.test_route_move
+                    or args.test_waypoint_notes
                     or args.test_waypoint_rename
                     or args.test_waypoint_move
                     or args.test_waypoint_archive):
@@ -239,6 +282,9 @@ def main():
                                     domain='www.gaiagps.com', path='/')
                 if args.test_route_create:
                     check_route_create(client, email)
+                    return
+                if args.test_route_move:
+                    check_route_move(client, email, args.test_route_move)
                     return
                 check_waypoint_edit(client, email,
                                     rename=args.test_waypoint_rename,

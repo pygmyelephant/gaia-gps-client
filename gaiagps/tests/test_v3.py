@@ -190,6 +190,32 @@ class TestV3Unit(unittest.TestCase):
         with self.assertRaises(TypeError):
             self.client.set_waypoint_archived(POINT, 1)
 
+    def test_move_route_matches_har_and_supports_top_level(self):
+        self.session.cookies = requests.cookies.RequestsCookieJar()
+        self.session.cookies.set('csrftoken', 'sample',
+                                 domain='www.gaiagps.com', secure=True)
+        origin = 'https://www.gaiagps.com'
+        for target in (FOLDER, None):
+            updated = dict(LINE, parent_folder_id=target)
+            self.session.patch.return_value = response(updated)
+            self.assertEqual(self.client.move_route(ROUTE, target), updated)
+            self.session.patch.assert_called_with(
+                f'{origin}/api/v3/routes/{ROUTE}/',
+                json={'id': ROUTE, 'parent_folder_id': target},
+                headers={'X-CSRFToken': 'sample', 'Origin': origin,
+                         'Referer': f'{origin}/map/'},
+                timeout=(5, 30), allow_redirects=False)
+
+    def test_move_route_requires_confirmation(self):
+        self.session.cookies = requests.cookies.RequestsCookieJar()
+        self.session.cookies.set('csrftoken', 'sample',
+                                 domain='www.gaiagps.com', secure=True)
+        for record in ({'id': ROUTE}, dict(LINE, id=POINT),
+                       dict(LINE, parent_folder_id=None)):
+            self.session.patch.return_value = response(record)
+            with self.assertRaisesRegex(GaiaError, 'route folder'):
+                self.client.move_route(ROUTE, FOLDER)
+
 
 class TestRouteCreationUnit(unittest.TestCase):
     def setUp(self):

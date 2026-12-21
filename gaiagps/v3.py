@@ -90,6 +90,25 @@ class GaiaV3:
         target = None if folder_id is None else str(UUID(str(folder_id)))
         return self._patch_waypoint(waypoint_id, 'parent_folder_id', target)
 
+    def move_route(self, route_id, folder_id):
+        """Move a route to a folder, or to the top level with None."""
+        uid = str(UUID(str(route_id)))
+        target = None if folder_id is None else str(UUID(str(folder_id)))
+        url = f'{self._base}routes/{uid}/'
+        headers = self._write_headers('PATCH', url, '/map/')
+        try:
+            response = self._session.patch(
+                url, json={'id': uid, 'parent_folder_id': target},
+                headers=headers, timeout=self.timeout, allow_redirects=False)
+        except requests.RequestException:
+            raise GaiaError('Route move outcome unknown. '
+                            'Read the route before retrying.') from None
+        data = self._json_response(response)
+        if (data.get('id') != uid or 'parent_folder_id' not in data
+                or data['parent_folder_id'] != target):
+            raise GaiaError('Gaia did not confirm the requested route folder')
+        return data
+
     def set_waypoint_archived(self, waypoint_id, archived):
         """Set a waypoint's archived state."""
         if not isinstance(archived, bool):

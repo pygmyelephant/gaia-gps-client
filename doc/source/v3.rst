@@ -136,6 +136,16 @@ statistics. Gaia returned HTTP 201 with an array containing the route,
 calculated statistics and an extra coordinate per point. The method
 returns that record after checking the ID, metadata and XYZ values.
 Creation is private, active, top-level and excludes mobile sync.
-The web app moved the route to a folder in a separate PATCH, which
-this method omits. If confirmation fails, check the UUID in the error
+Use a separate move to put the route in a folder.
+If confirmation fails, check the UUID in the error
 before retrying. Each call generates a new UUID.
+
+
+Moving a route to a folder
+--------------------------
+
+``gaia.move_route(route_id, folder_id)`` sends a JSON object with the
+route ID and ``parent_folder_id`` to ``PATCH routes/{uuid}/``.
+The method requires a Gaia CSRF cookie and checks both IDs in the
+response. Pass ``None`` to request top-level placement.
+Read the saved location with ``gaia.get("routes", route_id)``.
