@@ -150,3 +150,13 @@ route ID and ``parent_folder_id`` to ``PATCH routes/{uuid}/``.
 The method requires a Gaia CSRF cookie and checks both IDs in the
 response. Pass ``None`` to request top-level placement.
 Read the saved location with ``gaia.get("routes", route_id)``.
+
+
+Editing a route's name and notes
+--------------------------------
+
+Use ``gaia.rename_route(route_id, name)`` or
+``gaia.update_route_notes(route_id, notes)``. Each method sends the route
+ID and the requested field to ``PATCH routes/{uuid}/`` with the Gaia
+CSRF token. Use an empty string to clear the notes. Each method returns
+the route after checking its ID and the updated value.

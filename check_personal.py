@@ -75,6 +75,48 @@ def check_route_create(client, email, *, in_folder=False):
     print('Route privacy, metadata, geometry and distance verified by GET.')
 
 
+def check_route_edit(client, email, route_id):
+    verify_account(client, email)
+    folder_id = disposable_folder_id(client)
+    before = client.get('routes', route_id)
+    original_name = 'Codex disposable route (Python create in folder)'
+    new_name = 'Codex disposable route (Python route rename)'
+    original_notes = 'Python v3 POST test'
+    new_notes = 'Python v3 route notes PATCH test'
+    allowed_states = (
+        (original_name, original_notes),
+        (new_name, original_notes),
+        (new_name, new_notes),
+    )
+    state = (before.get('name'), before.get('notes'))
+    if (state not in allowed_states
+            or before.get('parent_folder_id') != folder_id
+            or before.get('privacy_level') != 'private'
+            or before.get('public') is not False
+            or before.get('archived') is not False):
+        raise GaiaError(
+            'Disposable route identity, folder or privacy differs.')
+
+    preserved = ('parent_folder_id', 'geometry', 'public', 'privacy_level',
+                 'archived', 'sync_to_mobile')
+
+    def verify(expected_name, expected_notes):
+        row = client.get('routes', route_id)
+        if (row.get('name') != expected_name
+                or row.get('notes') != expected_notes
+                or any(row.get(k) != before.get(k) for k in preserved)):
+            raise GaiaError('Route edit GET verification failed.')
+
+    if before['name'] != new_name:
+        client.rename_route(route_id, new_name)
+    verify(new_name, before['notes'])
+    print(f'Route name and folder {folder_id} verified by GET.')
+    if before['notes'] != new_notes:
+        client.update_route_notes(route_id, new_notes)
+    verify(new_name, new_notes)
+    print('Route notes, name, folder, privacy and geometry verified by GET.')
+
+
 def check_route_move(client, email, route_id):
     verify_account(client, email)
     folder_id = disposable_folder_id(client)
@@ -256,6 +298,8 @@ def main():
                        help='Create and verify a route in the test folder')
     edits.add_argument('--test-route-move', type=UUID, metavar='ROUTE_ID',
                        help='Move the disposable route into the test folder')
+    edits.add_argument('--test-route-edit', type=UUID, metavar='ROUTE_ID',
+                       help='Rename and edit notes on the disposable route')
     args = parser.parse_args()
     if not sys.stdin.isatty():
         sys.exit('Run in an interactive terminal.')
@@ -273,7 +317,7 @@ def main():
         try:
             client = GaiaV3(session)
             if (args.test_route_create or args.test_route_create_in_folder
-                    or args.test_route_move
+                    or args.test_route_move or args.test_route_edit
                     or args.test_waypoint_notes
                     or args.test_waypoint_rename
                     or args.test_waypoint_move
@@ -295,6 +339,9 @@ def main():
                     return
                 if args.test_route_move:
                     check_route_move(client, email, args.test_route_move)
+                    return
+                if args.test_route_edit:
+                    check_route_edit(client, email, args.test_route_edit)
                     return
                 check_waypoint_edit(client, email,
                                     rename=args.test_waypoint_rename,

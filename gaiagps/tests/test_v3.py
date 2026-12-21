@@ -217,6 +217,38 @@ class TestV3Unit(unittest.TestCase):
             with self.assertRaisesRegex(GaiaError, 'route folder'):
                 self.client.move_route(ROUTE, FOLDER)
 
+    def test_route_metadata_edits_send_only_the_requested_field(self):
+        self.session.cookies = requests.cookies.RequestsCookieJar()
+        self.session.cookies.set('csrftoken', 'sample',
+                                 domain='www.gaiagps.com', secure=True)
+        for edit, field, value in (
+                (self.client.rename_route, 'name', 'Updated traverse'),
+                (self.client.update_route_notes, 'notes', 'New notes'),
+                (self.client.update_route_notes, 'notes', '')):
+            with self.subTest(field=field, value=value):
+                updated = dict(LINE, **{field: value})
+                self.session.patch.return_value = response(updated)
+                self.assertEqual(edit(ROUTE, value), updated)
+                self.session.patch.assert_called_with(
+                    f'https://www.gaiagps.com/api/v3/routes/{ROUTE}/',
+                    json={'id': ROUTE, field: value},
+                    headers={'X-CSRFToken': 'sample',
+                             'Origin': 'https://www.gaiagps.com',
+                             'Referer': 'https://www.gaiagps.com/map/'},
+                    timeout=(5, 30), allow_redirects=False)
+        self.session.patch.return_value = response(LINE)
+        with self.assertRaisesRegex(GaiaError, 'route notes'):
+            self.client.update_route_notes(ROUTE, 'Unconfirmed notes')
+
+    def test_route_metadata_validation(self):
+        with self.assertRaises(ValueError):
+            self.client.rename_route(ROUTE, ' ')
+        with self.assertRaises(TypeError):
+            self.client.rename_route(ROUTE, None)
+        with self.assertRaises(TypeError):
+            self.client.update_route_notes(ROUTE, None)
+        self.session.patch.assert_not_called()
+
 
 class TestRouteCreationUnit(unittest.TestCase):
     def setUp(self):

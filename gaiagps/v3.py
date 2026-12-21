@@ -90,23 +90,41 @@ class GaiaV3:
         target = None if folder_id is None else str(UUID(str(folder_id)))
         return self._patch_waypoint(waypoint_id, 'parent_folder_id', target)
 
+    def rename_route(self, route_id, name):
+        """Rename a route and return the updated record."""
+        if not isinstance(name, str):
+            raise TypeError('Expected name as a string')
+        if not name.strip():
+            raise ValueError('Route name cannot be blank')
+        return self._patch_route(route_id, 'name', name, 'route name')
+
+    def update_route_notes(self, route_id, notes):
+        """Replace a route's notes and return the updated record."""
+        if not isinstance(notes, str):
+            raise TypeError('Expected notes as a string')
+        return self._patch_route(route_id, 'notes', notes, 'route notes')
+
     def move_route(self, route_id, folder_id):
         """Move a route to a folder, or to the top level with None."""
-        uid = str(UUID(str(route_id)))
         target = None if folder_id is None else str(UUID(str(folder_id)))
+        return self._patch_route(
+            route_id, 'parent_folder_id', target, 'route folder')
+
+    def _patch_route(self, route_id, field, value, label):
+        uid = str(UUID(str(route_id)))
         url = f'{self._base}routes/{uid}/'
         headers = self._write_headers('PATCH', url, '/map/')
         try:
             response = self._session.patch(
-                url, json={'id': uid, 'parent_folder_id': target},
+                url, json={'id': uid, field: value},
                 headers=headers, timeout=self.timeout, allow_redirects=False)
         except requests.RequestException:
-            raise GaiaError('Route move outcome unknown. '
+            raise GaiaError('Route edit outcome unknown. '
                             'Read the route before retrying.') from None
         data = self._json_response(response)
-        if (data.get('id') != uid or 'parent_folder_id' not in data
-                or data['parent_folder_id'] != target):
-            raise GaiaError('Gaia did not confirm the requested route folder')
+        if (data.get('id') != uid or field not in data
+                or data[field] != value):
+            raise GaiaError(f'Gaia did not confirm the requested {label}')
         return data
 
     def set_waypoint_archived(self, waypoint_id, archived):
