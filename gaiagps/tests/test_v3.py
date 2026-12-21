@@ -249,6 +249,58 @@ class TestV3Unit(unittest.TestCase):
             self.client.update_route_notes(ROUTE, None)
         self.session.patch.assert_not_called()
 
+    def test_create_subfolder_with_legacy_post(self):
+        self.session.cookies = requests.cookies.RequestsCookieJar()
+        self.session.cookies.set('csrftoken', 'sample',
+                                 domain='www.gaiagps.com', secure=True)
+        created = {'type': 'FeatureCollection', 'id': FOLDER,
+                   'properties': {'id': FOLDER, 'name': 'New folder'},
+                   'features': []}
+        self.session.post.return_value = response(created, 201)
+        with patch('gaiagps.v3.uuid4', return_value=POINT):
+            self.assertEqual(self.client.create_folder(
+                'New folder', parent_folder_id=ROUTE), created)
+        call = self.session.post.call_args
+        self.assertEqual(call.args,
+                         ('https://www.gaiagps.com/api/objects/folder/',))
+        self.assertFalse(call.kwargs['allow_redirects'])
+        self.assertEqual(call.kwargs['headers']['X-CSRFToken'], 'sample')
+        payload = call.kwargs['json'].copy()
+        created_at = payload.pop('time_created')
+        self.assertTrue(created_at.endswith('Z'))
+        self.assertEqual(payload.pop('updated_date'), created_at)
+        self.assertEqual(payload, {
+            'localId': POINT, 'title': 'New folder', 'notes': '',
+            'type': 'folder', 'parent_folder_id': ROUTE, 'public': False,
+            'archived': False, 'writable': True, 'sync_to_mobile': True,
+        })
+
+    def test_rename_folder_reads_summary_and_accepts_empty_put_response(self):
+        self.session.cookies = requests.cookies.RequestsCookieJar()
+        self.session.cookies.set('csrftoken', 'sample',
+                                 domain='www.gaiagps.com', secure=True)
+        self.session.get.return_value = response({
+            'id': FOLDER, 'folder': ROUTE, 'title': 'Old title',
+            'revision': 123, 'notes': 'Keep notes', 'photos': [],
+            'tracks': [], 'children': [],
+        })
+        empty = Mock(status_code=202)
+        self.session.put.return_value = empty
+        self.assertIsNone(self.client.rename_folder(FOLDER, 'New title'))
+        url = f'https://www.gaiagps.com/api/objects/folder/{FOLDER}/'
+        self.session.get.assert_called_once_with(
+            url + 'summary/', params={}, timeout=(5, 30),
+            allow_redirects=False)
+        self.session.put.assert_called_once_with(
+            url, json={'title': 'New title', 'parent_folder_id': ROUTE,
+                       'folder': ROUTE, 'revision': 123,
+                       'notes': 'Keep notes', 'photos': []},
+            headers={'X-CSRFToken': 'sample',
+                     'Origin': 'https://www.gaiagps.com',
+                     'Referer': 'https://www.gaiagps.com/map/'},
+            timeout=(5, 30), allow_redirects=False)
+        empty.json.assert_not_called()
+
 
 class TestRouteCreationUnit(unittest.TestCase):
     def setUp(self):

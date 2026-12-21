@@ -4,6 +4,7 @@ import argparse
 import getpass
 import subprocess
 import sys
+import time
 from uuid import UUID
 
 import requests
@@ -47,6 +48,37 @@ def disposable_folder_id(client):
     if len(folder_ids) != 1:
         raise GaiaError('Expected exactly one disposable folder')
     return next(iter(folder_ids))
+
+
+def check_folder_create_rename(client, email):
+    verify_account(client, email)
+    parent = disposable_folder_id(client)
+    name = 'Codex folder API test (Python create)'
+    renamed = 'Codex folder API test (Python renamed)'
+    if any(row.get('name') in (name, renamed)
+           for row in client.items('folders', parent_folder_id=parent)):
+        raise GaiaError('Disposable subfolder already exists. No POST sent.')
+    created = client.create_folder(name, parent_folder_id=parent)
+    folder_id = created['id']
+    print('Created disposable subfolder:', folder_id)
+
+    def verify(expected_name):
+        for attempt in range(5):
+            detail = client.get_folder_summary(folder_id)
+            if (detail.get('folder') != parent
+                    or detail.get('public') is not False):
+                raise GaiaError('Subfolder parent or privacy did not match.')
+            if detail.get('title') == expected_name:
+                return
+            if attempt < 4:
+                time.sleep(1)
+        raise GaiaError('Subfolder title did not read back after the write.')
+
+    verify(name)
+    print(f'Created subfolder name and parent {parent} verified by GET.')
+    client.rename_folder(folder_id, renamed)
+    verify(renamed)
+    print(f'Renamed subfolder name and parent {parent} verified by GET.')
 
 
 def check_route_create(client, email, *, in_folder=False):
@@ -300,6 +332,8 @@ def main():
                        help='Move the disposable route into the test folder')
     edits.add_argument('--test-route-edit', type=UUID, metavar='ROUTE_ID',
                        help='Rename and edit notes on the disposable route')
+    edits.add_argument('--test-folder-create-rename', action='store_true',
+                       help='Create and rename a private disposable subfolder')
     args = parser.parse_args()
     if not sys.stdin.isatty():
         sys.exit('Run in an interactive terminal.')
@@ -317,6 +351,7 @@ def main():
         try:
             client = GaiaV3(session)
             if (args.test_route_create or args.test_route_create_in_folder
+                    or args.test_folder_create_rename
                     or args.test_route_move or args.test_route_edit
                     or args.test_waypoint_notes
                     or args.test_waypoint_rename
@@ -332,6 +367,9 @@ def main():
                     sys.exit('Expected only the csrftoken cookie value.')
                 session.cookies.set('csrftoken', csrf, secure=True,
                                     domain='www.gaiagps.com', path='/')
+                if args.test_folder_create_rename:
+                    check_folder_create_rename(client, email)
+                    return
                 if args.test_route_create or args.test_route_create_in_folder:
                     check_route_create(
                         client, email,

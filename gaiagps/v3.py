@@ -21,6 +21,7 @@ class GaiaV3:
     """Use an authenticated requests.Session owned by the caller."""
 
     _base = 'https://www.gaiagps.com/api/v3/'
+    _folder_base = 'https://www.gaiagps.com/api/objects/folder/'
     _details = ('folders', 'routes', 'tracks', 'waypoints')
     _collections = _details + ('areas', 'photos')
 
@@ -29,22 +30,29 @@ class GaiaV3:
         self.timeout = timeout
 
     def _get(self, path, params):
+        return self._get_url(self._base + path, params)
+
+    def _get_url(self, url, params):
         # Query strings may contain private sharing keys.
         try:
             response = self._session.get(
-                self._base + path, params=params, timeout=self.timeout,
+                url, params=params, timeout=self.timeout,
                 allow_redirects=False)
         except requests.RequestException:
             raise GaiaError('Gaia request failed') from None
         return self._json_response(response)
 
     @staticmethod
-    def _decode(response, expected_status):
+    def _check_status(response, expected_status):
         status = response.status_code
         if status == 401 or 300 <= status < 400:
             raise SessionExpired('Check your Gaia session')
         if status != expected_status:
             raise GaiaError(f'Gaia returned HTTP {status}')
+
+    @classmethod
+    def _decode(cls, response, expected_status):
+        cls._check_status(response, expected_status)
         try:
             data = response.json()
         except ValueError:
@@ -70,6 +78,84 @@ class GaiaV3:
         if data.get('id') != uid:
             raise GaiaError('Unexpected object ID')
         return data
+
+    def get_folder_summary(self, folder_id):
+        """Read the legacy folder summary, including its parent in folder."""
+        uid = str(UUID(str(folder_id)))
+        data = self._get_url(f'{self._folder_base}{uid}/summary/', {})
+        if data.get('id') != uid:
+            raise GaiaError('Unexpected folder ID')
+        return data
+
+    def create_folder(self, name, *, parent_folder_id):
+        """Create a private subfolder and return the creation response."""
+        self._validate_folder_name(name)
+        parent = str(UUID(str(parent_folder_id)))
+        now = datetime.now(timezone.utc).isoformat(timespec='milliseconds')
+        now = now.replace('+00:00', 'Z')
+        payload = {
+            'localId': str(uuid4()), 'title': name, 'notes': '',
+            'time_created': now, 'updated_date': now, 'archived': False,
+            'type': 'folder', 'public': False, 'writable': True,
+            'sync_to_mobile': True, 'parent_folder_id': parent,
+        }
+        url = self._folder_base
+        headers = self._write_headers('POST', url, '/map/')
+        try:
+            response = self._session.post(
+                url, json=payload, headers=headers,
+                timeout=self.timeout, allow_redirects=False)
+        except requests.RequestException:
+            raise GaiaError('Folder creation outcome unknown. '
+                            'Check the parent before retrying.') from None
+        data = self._decode(response, 201)
+        props = data.get('properties') if isinstance(data, dict) else None
+        if (not isinstance(props, dict)
+                or data.get('type') != 'FeatureCollection'
+                or not isinstance(data.get('id'), str)
+                or props.get('id') != data['id'] or props.get('name') != name):
+            raise GaiaError('Gaia did not confirm folder creation. '
+                            'Check the parent before retrying.')
+        try:
+            UUID(data['id'])
+        except ValueError:
+            raise GaiaError('Gaia returned an invalid folder ID.') from None
+        return data
+
+    def rename_folder(self, folder_id, name):
+        """Submit a folder rename. Read its summary to confirm the title."""
+        self._validate_folder_name(name)
+        uid = str(UUID(str(folder_id)))
+        url = f'{self._folder_base}{uid}/'
+        headers = self._write_headers('PUT', url, '/map/')
+        summary = self.get_folder_summary(uid)
+        # Match the web client's PUT fields and preserve server metadata.
+        fields = (
+            'notes', 'time_created', 'updated_date', 'sync_to_mobile',
+            'last_updated_on_server', 'deleted', 'public', 'revision',
+            'date_group', 'cover_photo_id', 'path', 'imported', 'folder',
+            'is_shared', 'access', 'preferred_link', 'writable',
+            'created_by', 'photos', 'trackstats',
+        )
+        if 'folder' not in summary or 'revision' not in summary:
+            raise GaiaError('Folder summary is missing its parent or revision')
+        payload = {key: summary[key] for key in fields if key in summary}
+        payload.update(title=name, parent_folder_id=summary['folder'])
+        try:
+            response = self._session.put(
+                url, json=payload, headers=headers,
+                timeout=self.timeout, allow_redirects=False)
+        except requests.RequestException:
+            raise GaiaError('Folder rename outcome unknown. '
+                            'Read the folder before retrying.') from None
+        self._check_status(response, 202)
+
+    @staticmethod
+    def _validate_folder_name(name):
+        if not isinstance(name, str):
+            raise TypeError('Expected folder name as a string')
+        if not name.strip():
+            raise ValueError('Folder name cannot be blank')
 
     def update_waypoint_notes(self, waypoint_id, notes):
         """Replace a waypoint's notes and return the updated record."""

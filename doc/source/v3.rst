@@ -160,3 +160,19 @@ Use ``gaia.rename_route(route_id, name)`` or
 ID and the requested field to ``PATCH routes/{uuid}/`` with the Gaia
 CSRF token. Use an empty string to clear the notes. Each method returns
 the route after checking its ID and the updated value.
+
+
+Creating and renaming folders
+-----------------------------
+
+``gaia.create_folder(name, parent_folder_id=folder_id)`` creates a
+private subfolder through ``POST /api/objects/folder/`` and returns
+the creation response, including the new folder ID. Creation uses the
+web app's mobile sync setting, which was enabled in the capture.
+
+``gaia.rename_folder(folder_id, name)`` reads the current folder
+summary and sends the title and existing metadata through
+``PUT /api/objects/folder/{id}/``. Both writes require the Gaia CSRF
+cookie. A successful rename submission returns HTTP 202 with an empty
+body. Use ``gaia.get_folder_summary(folder_id)`` to confirm the saved
+``title`` and parent ID in ``folder``.
