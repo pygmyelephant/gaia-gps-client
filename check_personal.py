@@ -81,6 +81,33 @@ def check_folder_create_rename(client, email):
     print(f'Renamed subfolder name and parent {parent} verified by GET.')
 
 
+def check_waypoint_create(client, email, folder_id):
+    verify_account(client, email)
+    folder_id = str(folder_id)
+    parent = disposable_folder_id(client)
+    folder = client.get_folder_summary(folder_id)
+    if (folder.get('title') != 'Codex folder API test (Python renamed)'
+            or folder.get('folder') != parent
+            or folder.get('public') is not False):
+        raise GaiaError('Expected the private disposable subfolder.')
+    name = 'Codex disposable waypoint (Python create)'
+    if any(row.get('name') == name for row in client.items(
+            'waypoints', parent_folder_id=folder_id)):
+        raise GaiaError('Disposable waypoint already exists. No POST sent.')
+    coordinates = [-119.521893, 37.750198]
+    created = client.create_waypoint(name, *coordinates, folder_id=folder_id)
+    print('Created disposable waypoint:', created['id'])
+    detail = client.get('waypoints', created['id'])
+    if (detail.get('name') != name
+            or detail.get('parent_folder_id') != folder_id
+            or detail.get('geometry') != {
+                'type': 'Point', 'coordinates': coordinates}
+            or detail.get('public') is not False):
+        raise GaiaError('Waypoint creation GET verification failed.')
+    print(f'Waypoint name, coordinates, privacy and parent {folder_id} '
+          'verified by GET.')
+
+
 def check_route_create(client, email, *, in_folder=False):
     verify_account(client, email)
     test_folder_id = disposable_folder_id(client)
@@ -334,6 +361,9 @@ def main():
                        help='Rename and edit notes on the disposable route')
     edits.add_argument('--test-folder-create-rename', action='store_true',
                        help='Create and rename a private disposable subfolder')
+    edits.add_argument('--test-waypoint-create', type=UUID,
+                       metavar='FOLDER_ID',
+                       help='Create a waypoint in the disposable subfolder')
     args = parser.parse_args()
     if not sys.stdin.isatty():
         sys.exit('Run in an interactive terminal.')
@@ -351,6 +381,7 @@ def main():
         try:
             client = GaiaV3(session)
             if (args.test_route_create or args.test_route_create_in_folder
+                    or args.test_waypoint_create
                     or args.test_folder_create_rename
                     or args.test_route_move or args.test_route_edit
                     or args.test_waypoint_notes
@@ -367,6 +398,10 @@ def main():
                     sys.exit('Expected only the csrftoken cookie value.')
                 session.cookies.set('csrftoken', csrf, secure=True,
                                     domain='www.gaiagps.com', path='/')
+                if args.test_waypoint_create:
+                    check_waypoint_create(
+                        client, email, args.test_waypoint_create)
+                    return
                 if args.test_folder_create_rename:
                     check_folder_create_rename(client, email)
                     return

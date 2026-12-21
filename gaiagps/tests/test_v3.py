@@ -301,6 +301,49 @@ class TestV3Unit(unittest.TestCase):
             timeout=(5, 30), allow_redirects=False)
         empty.json.assert_not_called()
 
+    def test_create_waypoint_in_folder(self):
+        self.session.cookies = requests.cookies.RequestsCookieJar()
+        self.session.cookies.set('csrftoken', 'sample',
+                                 domain='www.gaiagps.com', secure=True)
+        detail = {
+            'id': POINT, 'name': 'New waypoint', 'notes': 'Test note',
+            'geometry': {'type': 'Point', 'coordinates': [-119.5, 37.75]},
+            'archived': False, 'public': False, 'sync_to_mobile': True,
+            'parent_folder_id': FOLDER,
+        }
+        self.session.post.return_value = response([detail], 201)
+        with patch('gaiagps.v3.uuid4', return_value=POINT):
+            self.assertEqual(self.client.create_waypoint(
+                'New waypoint', -119.5, 37.75, notes='Test note',
+                folder_id=FOLDER), detail)
+            self.session.post.return_value = response(
+                [dict(detail, parent_folder_id=None)], 201)
+            with self.assertRaisesRegex(GaiaError, POINT):
+                self.client.create_waypoint(
+                    'New waypoint', -119.5, 37.75, notes='Test note',
+                    folder_id=FOLDER)
+        call = self.session.post.call_args_list[0]
+        self.assertEqual(call.args,
+                         ('https://www.gaiagps.com/api/v3/waypoints/',))
+        self.assertEqual(call.kwargs['headers']['X-CSRFToken'], 'sample')
+        self.assertFalse(call.kwargs['allow_redirects'])
+        payload, = call.kwargs['json']
+        self.assertEqual({key: payload[key] for key in detail}, detail)
+        self.assertEqual(payload['track_id'], '')
+        self.assertEqual(payload['marker_type'], 'pin')
+        self.session.patch.assert_not_called()
+
+    def test_create_waypoint_validates_inputs_before_post(self):
+        for longitude, latitude in ((181, 0), (0, -91), (float('nan'), 0),
+                                    (0, float('inf')), (True, 0)):
+            with self.assertRaises(ValueError):
+                self.client.create_waypoint('Test', longitude, latitude)
+        with self.assertRaises(ValueError):
+            self.client.create_waypoint(' ', 0, 0)
+        with self.assertRaises(ValueError):
+            self.client.create_waypoint('Test', 0, 0, folder_id='../')
+        self.session.post.assert_not_called()
+
 
 class TestRouteCreationUnit(unittest.TestCase):
     def setUp(self):

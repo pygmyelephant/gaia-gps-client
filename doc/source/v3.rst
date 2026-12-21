@@ -176,3 +176,15 @@ summary and sends the title and existing metadata through
 cookie. A successful rename submission returns HTTP 202 with an empty
 body. Use ``gaia.get_folder_summary(folder_id)`` to confirm the saved
 ``title`` and parent ID in ``folder``.
+
+
+Creating a waypoint
+-------------------
+
+``gaia.create_waypoint(name, longitude, latitude, folder_id=folder_id)``
+creates a private pin from coordinates in degrees. Pass ``notes`` to set
+its description. The client sends a one-element JSON array to
+``POST /api/v3/waypoints/`` with the folder in ``parent_folder_id``.
+The captured pin settings enable mobile sync. The request requires the
+Gaia CSRF cookie and returns the verified record from the HTTP 201
+response array. Read it back with ``gaia.get("waypoints", waypoint["id"])``.

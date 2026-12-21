@@ -157,6 +157,58 @@ class GaiaV3:
         if not name.strip():
             raise ValueError('Folder name cannot be blank')
 
+    def create_waypoint(self, name, longitude, latitude, *, notes='',
+                        folder_id=None):
+        """Create a private pin using longitude and latitude in degrees."""
+        if not isinstance(name, str) or not isinstance(notes, str):
+            raise TypeError('Expected name and notes as strings')
+        if not name.strip():
+            raise ValueError('Waypoint name cannot be blank')
+        coordinates = [longitude, latitude]
+        if (not all(type(v) in (float, int) for v in coordinates)
+                or not -180 <= longitude <= 180
+                or not -90 <= latitude <= 90):
+            raise ValueError('Expected valid longitude and latitude')
+        parent = None if folder_id is None else str(UUID(str(folder_id)))
+        uid = str(uuid4())
+        now = datetime.now(timezone.utc).isoformat(timespec='milliseconds')
+        now = now.replace('+00:00', 'Z')
+        expected = {
+            'id': uid, 'name': name, 'notes': notes, 'public': False,
+            'archived': False, 'parent_folder_id': parent,
+            'geometry': {'type': 'Point', 'coordinates': coordinates},
+            'sync_to_mobile': True,
+        }
+        waypoint = {
+            **expected, 'type': 'waypoint', 'isLocallyCreated': True,
+            'access_level': 'OWNER', 'attr': None, 'created_by': None,
+            'create_date': now, 'last_updated': now, 'elevation': None,
+            'imported': False, 'marker_color': '#F42410',
+            'marker_data': 'e30=', 'marker_decoration': '',
+            'marker_type': 'pin', 'public_link': None, 'track_id': '',
+            'track_order': None,
+        }
+        url = self._base + 'waypoints/'
+        headers = self._write_headers('POST', url, '/map/')
+        try:
+            response = self._session.post(
+                url, json=[waypoint], headers=headers, timeout=self.timeout,
+                allow_redirects=False)
+            rows = self._decode(response, 201)
+        except SessionExpired:
+            raise
+        except (requests.RequestException, GaiaError) as exc:
+            reason = (str(exc) if isinstance(exc, GaiaError)
+                      else 'Transport error')
+            raise GaiaError(
+                f'{reason}. Check waypoint {uid} before retrying.') from None
+        if (not isinstance(rows, list) or len(rows) != 1
+                or not isinstance(rows[0], dict)
+                or any(k not in rows[0] or rows[0][k] != v
+                       for k, v in expected.items())):
+            raise GaiaError(f'Check waypoint {uid}. Creation unconfirmed.')
+        return rows[0]
+
     def update_waypoint_notes(self, waypoint_id, notes):
         """Replace a waypoint's notes and return the updated record."""
         if not isinstance(notes, str):
