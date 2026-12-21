@@ -441,6 +441,32 @@ class TestV3Unit(unittest.TestCase):
         self.session.get.assert_not_called()
         self.session.put.assert_not_called()
 
+    def test_update_waypoint_coordinates_matches_captured_patch(self):
+        self.session.cookies = requests.cookies.RequestsCookieJar()
+        self.session.cookies.set('csrftoken', 'sample',
+                                 domain='www.gaiagps.com', secure=True)
+        geometry = {'type': 'Point', 'coordinates': [-119.5, 37.75]}
+        updated = dict(WAYPOINT, geometry=geometry)
+        self.session.patch.return_value = response(updated)
+        self.assertEqual(self.client.update_waypoint_coordinates(
+            POINT, -119.5, 37.75), updated)
+        self.session.patch.assert_called_once_with(
+            f'https://www.gaiagps.com/api/v3/waypoints/{POINT}/',
+            json={'id': POINT, 'geometry': geometry},
+            headers={'X-CSRFToken': 'sample',
+                     'Origin': 'https://www.gaiagps.com',
+                     'Referer': 'https://www.gaiagps.com/map/'},
+            timeout=(5, 30), allow_redirects=False)
+        self.session.patch.return_value = response(WAYPOINT)
+        with self.assertRaisesRegex(GaiaError, 'geometry'):
+            self.client.update_waypoint_coordinates(POINT, -119.5, 37.75)
+
+    def test_update_waypoint_coordinates_validates_before_patch(self):
+        for lon, lat in ((181, 0), (0, 91), (False, 0), (0, float('nan'))):
+            with self.assertRaises(ValueError):
+                self.client.update_waypoint_coordinates(POINT, lon, lat)
+        self.session.patch.assert_not_called()
+
 
 class TestRouteCreationUnit(unittest.TestCase):
     def setUp(self):

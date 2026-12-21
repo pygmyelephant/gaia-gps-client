@@ -246,3 +246,13 @@ and returns the destination path. Use a new destination filename.
 A public disposable route was verified to return HTTP 200 without
 cookies or redirects. Gaia's response cache headers do not establish
 how long it will keep the URL available.
+
+
+Editing waypoint coordinates
+----------------------------
+
+``gaia.update_waypoint_coordinates(waypoint_id, longitude, latitude)``
+moves the pin to coordinates in degrees. It sends the waypoint ID and
+Point geometry to ``PATCH /api/v3/waypoints/{id}/`` and checks the
+returned ID and coordinates. Use ``gaia.get("waypoints", waypoint_id)``
+to read the saved coordinates and parent folder.

@@ -222,11 +222,7 @@ class GaiaV3:
             raise TypeError('Expected name and notes as strings')
         if not name.strip():
             raise ValueError('Waypoint name cannot be blank')
-        coordinates = [longitude, latitude]
-        if (not all(type(v) in (float, int) for v in coordinates)
-                or not -180 <= longitude <= 180
-                or not -90 <= latitude <= 90):
-            raise ValueError('Expected valid longitude and latitude')
+        geometry = self._waypoint_point(longitude, latitude)
         parent = None if folder_id is None else str(UUID(str(folder_id)))
         uid = str(uuid4())
         now = datetime.now(timezone.utc).isoformat(timespec='milliseconds')
@@ -234,7 +230,7 @@ class GaiaV3:
         expected = {
             'id': uid, 'name': name, 'notes': notes, 'public': False,
             'archived': False, 'parent_folder_id': parent,
-            'geometry': {'type': 'Point', 'coordinates': coordinates},
+            'geometry': geometry,
             'sync_to_mobile': True,
         }
         waypoint = {
@@ -266,6 +262,20 @@ class GaiaV3:
                        for k, v in expected.items())):
             raise GaiaError(f'Check waypoint {uid}. Creation unconfirmed.')
         return rows[0]
+
+    def update_waypoint_coordinates(self, waypoint_id, longitude, latitude):
+        """Replace a waypoint's position using degrees in lon, lat order."""
+        geometry = self._waypoint_point(longitude, latitude)
+        return self._patch_waypoint(waypoint_id, 'geometry', geometry)
+
+    @staticmethod
+    def _waypoint_point(longitude, latitude):
+        coordinates = [longitude, latitude]
+        if (not all(type(v) in (float, int) for v in coordinates)
+                or not -180 <= longitude <= 180
+                or not -90 <= latitude <= 90):
+            raise ValueError('Expected valid longitude and latitude')
+        return {'type': 'Point', 'coordinates': coordinates}
 
     def update_waypoint_notes(self, waypoint_id, notes):
         """Replace a waypoint's notes and return the updated record."""
@@ -455,11 +465,15 @@ class GaiaV3:
     def _patch_waypoint(self, waypoint_id, field, value):
         uid = str(UUID(str(waypoint_id)))
         url = f'{self._base}waypoints/{uid}/'
-        headers = self._write_headers(
-            'PATCH', url, f'/datasummary/waypoint/{uid}/')
+        payload = {field: value}
+        referer = f'/datasummary/waypoint/{uid}/'
+        if field == 'geometry':
+            payload['id'] = uid
+            referer = '/map/'
+        headers = self._write_headers('PATCH', url, referer)
         try:
             response = self._session.patch(
-                url, json={field: value}, headers=headers,
+                url, json=payload, headers=headers,
                 timeout=self.timeout, allow_redirects=False)
         except requests.RequestException:
             raise GaiaError('Waypoint edit outcome unknown. '

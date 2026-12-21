@@ -166,6 +166,31 @@ def check_waypoint_create(client, email, folder_id):
           'verified by GET.')
 
 
+def check_waypoint_coordinates(client, email, waypoint_id):
+    verify_account(client, email)
+    folder_id = '5a3489c5-5028-4b9c-9b81-f2fe7fd1937a'
+    before = client.get('waypoints', waypoint_id)
+    if (before.get('name') != 'Codex disposable waypoint (Python create)'
+            or before.get('public') is not False
+            or before.get('parent_folder_id') != folder_id
+            or before.get('geometry') != {'type': 'Point', 'coordinates': [
+                -119.51459739147964, 37.73492674360173]}):
+        raise GaiaError(
+            'Expected the disposable waypoint at its HAR position.')
+
+    coordinates = [-119.521893, 37.750198]
+    client.update_waypoint_coordinates(waypoint_id, *coordinates)
+    after = client.get('waypoints', waypoint_id)
+    if (after.get('geometry') != {
+            'type': 'Point', 'coordinates': coordinates}
+            or after.get('parent_folder_id') != folder_id
+            or after.get('name') != before['name']
+            or after.get('public') is not False):
+        raise GaiaError('Waypoint coordinates or metadata did not read back.')
+    print(f'Waypoint {after["id"]} coordinates {coordinates} verified by GET.')
+    print(f'Same folder {folder_id}, name and privacy verified by GET.')
+
+
 def check_route_create(client, email, *, in_folder=False):
     verify_account(client, email)
     test_folder_id = disposable_folder_id(client)
@@ -473,6 +498,9 @@ def main():
     edits.add_argument('--test-folder-move', type=UUID, nargs=2,
                        metavar=('FOLDER_ID', 'DESTINATION_ID'),
                        help='Move the disposable subfolder and verify it')
+    edits.add_argument('--test-waypoint-coordinates', type=UUID,
+                       metavar='WAYPOINT_ID',
+                       help='Update coordinates on the disposable waypoint')
     args = parser.parse_args()
     if not sys.stdin.isatty():
         sys.exit('Run in an interactive terminal.')
@@ -491,6 +519,7 @@ def main():
             client = GaiaV3(session)
             if (args.test_route_create or args.test_route_create_in_folder
                     or args.test_waypoint_create
+                    or args.test_waypoint_coordinates
                     or args.test_folder_create_rename or args.test_folder_move
                     or args.test_route_geometry
                     or args.test_route_move or args.test_route_edit
@@ -508,6 +537,10 @@ def main():
                     sys.exit('Expected only the csrftoken cookie value.')
                 session.cookies.set('csrftoken', csrf, secure=True,
                                     domain='www.gaiagps.com', path='/')
+                if args.test_waypoint_coordinates:
+                    check_waypoint_coordinates(
+                        client, email, args.test_waypoint_coordinates)
+                    return
                 if args.test_waypoint_create:
                     check_waypoint_create(
                         client, email, args.test_waypoint_create)
