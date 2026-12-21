@@ -24,6 +24,7 @@ Contents:
    install
    cli
    gaiagps
+   v3
    cookbook
 
 

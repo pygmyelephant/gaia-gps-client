@@ -6,3 +6,6 @@ dist/
 doc/build/
 *,cover
 .coverage
+.venv/
+*.har
+gaiagpsclient-cookies.txt

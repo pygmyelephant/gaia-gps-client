@@ -1,0 +1,191 @@
+"""Synthetic fixtures based on Gaia's observed response shapes."""
+
+import unittest
+from unittest.mock import Mock
+
+import requests
+
+from gaiagps.v3 import GaiaError, GaiaV3, SessionExpired
+
+
+FOLDER = '00000000-0000-4000-8000-000000000001'
+ROUTE = '00000000-0000-4000-8000-000000000002'
+POINT = '00000000-0000-4000-8000-000000000003'
+LINE = {
+    'id': ROUTE, 'parent_folder_id': FOLDER, 'name': 'Sample traverse',
+    'stats': {'ascent': 12, 'descent': 4, 'distance': 800,
+              'moving_speed': None},
+    'geometry': {'type': 'MultiLineString', 'coordinates': [
+        [[0, 0, 100, 0], [0, 0.001, 112, 1]],
+        [[0, 0.001, 112, 1], [0, 0.002, 108, 2]],
+    ]},
+}
+WAYPOINT = {'id': POINT, 'track_id': ROUTE, 'parent_folder_id': FOLDER,
+            'geometry': {'type': 'Point', 'coordinates': [0, 0.001]},
+            'elevation': 112}
+
+
+def response(data, status=200):
+    result = Mock(status_code=status)
+    result.json.return_value = data
+    return result
+
+
+def page(rows, count=None, more=False):
+    return response({'results': rows, 'previous': None,
+                     'count': len(rows) if count is None else count,
+                     'next': 'https://example.invalid/' if more else None})
+
+
+class TestV3Unit(unittest.TestCase):
+    def setUp(self):
+        self.session = Mock(spec=requests.Session)
+        self.client = GaiaV3(self.session)
+
+    def test_pagination(self):
+        self.session.get.side_effect = [
+            page([WAYPOINT], 2, True), page([{'id': ROUTE}], 2)]
+        rows = list(self.client.items('waypoints', route_id=ROUTE,
+                                      public_link='sample', limit=1))
+        self.assertEqual(rows[0]['track_id'], ROUTE)
+        self.assertEqual(len(rows), 2)
+        for offset, call in enumerate(self.session.get.call_args_list):
+            self.assertEqual(call.args[0],
+                             'https://www.gaiagps.com/api/v3/waypoints/')
+            self.assertEqual(call.kwargs['params'], {
+                'limit': 1, 'offset': offset, 'route-id': ROUTE,
+                'public-link': 'sample'})
+            self.assertFalse(call.kwargs['allow_redirects'])
+            self.assertEqual(call.kwargs['timeout'], (5, 30))
+
+    def test_geometry_and_stats(self):
+        self.session.get.return_value = response(LINE)
+        for resource in ('routes', 'tracks'):
+            obj = self.client.get(resource, ROUTE)
+            self.assertEqual(obj['geometry']['coordinates'][1][-1],
+                             [0, 0.002, 108, 2])
+            self.assertEqual(obj['stats']['ascent'], 12)
+            self.assertIsNone(obj['stats']['moving_speed'])
+
+    def test_folder_and_route_lists(self):
+        self.session.get.return_value = page([LINE])
+        row, = self.client.items('routes', parent_folder_id=FOLDER)
+        params = self.session.get.call_args.kwargs['params']
+        self.assertEqual(params['parent-folder-id'], row['parent_folder_id'])
+        self.assertNotIn('exclude-geometry', params)
+        list(self.client.items('routes'))
+        params = self.session.get.call_args.kwargs['params']
+        self.assertEqual(params['archived'], 'false')
+        self.assertEqual(params['exclude-geometry'], 'true')
+
+    def test_duplicate_folder_rows_preserved(self):
+        self.session.get.return_value = page([{'id': FOLDER}, {'id': FOLDER}])
+        self.assertEqual(len(list(self.client.items('folders'))), 2)
+
+    def test_incomplete_or_repeated_pages(self):
+        for replies in ([page([], 1, True)], [page([LINE], 2)],
+                        [page([LINE], 2, True), page([LINE], 2)],
+                        [response({})], [page([{}])]):
+            self.session.get.side_effect = replies
+            with self.assertRaises(GaiaError):
+                list(self.client.items('routes'))
+
+    def test_errors(self):
+        for status in (302, 401, 403, 429, 500):
+            self.session.get.return_value = response({}, status)
+            error = SessionExpired if status in (302, 401) else GaiaError
+            with self.assertRaises(error):
+                self.client.get('routes', ROUTE)
+        self.session.get.return_value = response(WAYPOINT)
+        with self.assertRaises(GaiaError):
+            self.client.get('routes', ROUTE)
+        self.session.get.return_value.json.side_effect = ValueError()
+        with self.assertRaises(GaiaError):
+            self.client.get('routes', ROUTE)
+        self.session.get.side_effect = requests.Timeout('private')
+        with self.assertRaises(GaiaError) as caught:
+            self.client.get('routes', ROUTE)
+        self.assertNotIn('private', str(caught.exception))
+
+    def test_invalid_queries(self):
+        for options in ({'route_id': ROUTE}, {'limit': 0},
+                        {'parent_folder_id': '../'}, {'limit': 1001}):
+            with self.assertRaises(ValueError):
+                list(self.client.items('routes', **options))
+        with self.assertRaises(ValueError):
+            self.client.get('../', ROUTE)
+        self.session.get.assert_not_called()
+
+    def test_patch_waypoint_notes(self):
+        self.session.cookies = requests.cookies.RequestsCookieJar()
+        self.session.cookies.set('csrftoken', 'sample',
+                                 domain='www.gaiagps.com', secure=True)
+        obj = dict(WAYPOINT, notes='')
+        self.session.patch.return_value = response(obj)
+
+        self.assertEqual(self.client.update_waypoint_notes(POINT, ''), obj)
+        origin = 'https://www.gaiagps.com'
+        self.session.patch.assert_called_once_with(
+            f'{origin}/api/v3/waypoints/{POINT}/', json={'notes': ''},
+            headers={'X-CSRFToken': 'sample', 'Origin': origin,
+                     'Referer': f'{origin}/datasummary/waypoint/{POINT}/'},
+            timeout=(5, 30), allow_redirects=False)
+
+    def test_patch_requires_csrf_cookie_for_gaia(self):
+        self.session.cookies = requests.cookies.RequestsCookieJar()
+        self.session.cookies.set('csrftoken', 'sample',
+                                 domain='another.example')
+        with self.assertRaisesRegex(GaiaError, 'csrftoken'):
+            self.client.update_waypoint_notes(POINT, 'test')
+        self.session.patch.assert_not_called()
+
+    def test_patch_waypoint_name(self):
+        self.session.cookies = requests.cookies.RequestsCookieJar()
+        self.session.cookies.set('csrftoken', 'sample',
+                                 domain='www.gaiagps.com', secure=True)
+        obj = dict(WAYPOINT, name='New name')
+        self.session.patch.return_value = response(obj)
+
+        with self.assertRaises(ValueError):
+            self.client.rename_waypoint(POINT, ' ')
+        self.session.patch.assert_not_called()
+        self.assertEqual(self.client.rename_waypoint(POINT, 'New name'), obj)
+        self.assertEqual(self.session.patch.call_args.kwargs['json'],
+                         {'name': 'New name'})
+        with self.assertRaisesRegex(GaiaError, 'did not confirm'):
+            self.client.rename_waypoint(POINT, 'Another name')
+
+    def test_patch_waypoint_folder(self):
+        self.session.cookies = requests.cookies.RequestsCookieJar()
+        self.session.cookies.set('csrftoken', 'sample',
+                                 domain='www.gaiagps.com', secure=True)
+        outside = dict(WAYPOINT, parent_folder_id=None)
+        self.session.patch.side_effect = [
+            response(outside), response(WAYPOINT), response({'id': POINT})]
+
+        self.assertEqual(self.client.move_waypoint(POINT, None), outside)
+        self.assertEqual(self.client.move_waypoint(POINT, FOLDER), WAYPOINT)
+        payloads = [call.kwargs['json']
+                    for call in self.session.patch.call_args_list]
+        self.assertEqual(payloads, [{'parent_folder_id': None},
+                                    {'parent_folder_id': FOLDER}])
+        with self.assertRaisesRegex(GaiaError, 'did not confirm'):
+            self.client.move_waypoint(POINT, None)
+
+    def test_patch_waypoint_archive_state(self):
+        self.session.cookies = requests.cookies.RequestsCookieJar()
+        self.session.cookies.set('csrftoken', 'sample',
+                                 domain='www.gaiagps.com', secure=True)
+        archived = dict(WAYPOINT, archived=True)
+        active = dict(WAYPOINT, archived=False)
+        self.session.patch.side_effect = [
+            response(archived), response(active)]
+
+        self.assertEqual(self.client.archive_waypoint(POINT), archived)
+        self.assertEqual(self.client.unarchive_waypoint(POINT), active)
+        self.assertEqual(
+            [call.kwargs['json']
+             for call in self.session.patch.call_args_list],
+            [{'archived': True}, {'archived': False}])
+        with self.assertRaises(TypeError):
+            self.client.set_waypoint_archived(POINT, 1)

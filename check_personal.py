@@ -1,0 +1,224 @@
+"""Gaia v3 personal account checks. No credential or response files."""
+
+import argparse
+import getpass
+import subprocess
+import sys
+
+import requests
+
+from gaiagps.v3 import GaiaError, GaiaV3
+
+
+def verify_account(client, email):
+    profile = client._get('user/', {})
+    actual = profile.get('email')
+    if not email or not isinstance(actual, str) or (
+            actual.strip().casefold() != email.strip().casefold()):
+        raise GaiaError('Personal email missing or mismatched. '
+                        'Stopped before listing any objects.')
+    print('Personal email matched.')
+
+
+def check(client, email):
+    verify_account(client, email)
+    for kind in ('routes', 'tracks', 'waypoints', 'folders'):
+        rows = list(client.items(kind))
+        print(f'{kind}: {len(rows)}')
+        if not rows:
+            continue
+        sample = rows[0]
+        detail = client.get(kind, sample['id'],
+                            public_link=sample.get('public_link'))
+        if kind in ('routes', 'tracks', 'waypoints'):
+            if not (detail.get('geometry') or {}).get('coordinates'):
+                raise GaiaError(f'{kind}: missing sample geometry')
+        if kind in ('routes', 'tracks'):
+            stats = detail.get('stats') or {}
+            if not all(k in stats for k in ('distance', 'ascent', 'descent')):
+                raise GaiaError(f'{kind}: incomplete statistics')
+        print(f'{kind}: sample detail passed')
+
+
+def check_waypoint_edit(client, email, *, rename=False, move=False,
+                        archive=False):
+    verify_account(client, email)
+    folders = {row['id'] for row in client.items('folders')
+               if row.get('name') == 'Codex Gaia write test 2026-12-18'}
+    if len(folders) != 1:
+        raise GaiaError('Expected exactly one disposable folder')
+    folder_id = next(iter(folders))
+    name = ('Codex disposable waypoint (Python rename)' if move
+            else 'Codex disposable waypoint (edited)')
+    if archive:
+        name = 'Codex disposable waypoint (Python rename)'
+    waypoints = {
+        row['id'] for row in client.items('waypoints',
+                                          parent_folder_id=folder_id)
+        if row.get('name') == name
+    }
+    if len(waypoints) != 1:
+        raise GaiaError('Expected exactly one disposable waypoint')
+    waypoint_id = next(iter(waypoints))
+    before = client.get('waypoints', waypoint_id)
+    baseline_notes = ('Python v3 PATCH test' if rename or move
+                      else 'HAR edit test')
+    expected = {
+        'parent_folder_id': folder_id,
+        'public': False,
+        'name': name,
+        'archived': False,
+    }
+    if not archive:
+        expected['notes'] = baseline_notes
+    mismatches = [field for field, value in expected.items()
+                  if before.get(field) != value]
+    if mismatches:
+        raise GaiaError('Disposable waypoint baseline differs in: '
+                        + ', '.join(mismatches)
+                        + '. No update was sent.')
+    if move:
+        check_waypoint_move(client, before, folder_id)
+        return
+    if archive:
+        check_waypoint_archive(client, before, folder_id)
+        return
+    if rename:
+        field, value = 'name', 'Codex disposable waypoint (Python rename)'
+        client.rename_waypoint(waypoint_id, value)
+    else:
+        field, value = 'notes', 'Python v3 PATCH test'
+        client.update_waypoint_notes(waypoint_id, value)
+    after = client.get('waypoints', waypoint_id)
+    unchanged = ('name', 'notes', 'geometry', 'parent_folder_id', 'public',
+                 'sync_to_mobile')
+    if after.get(field) != value or any(
+            before.get(key) != after.get(key) for key in unchanged
+            if key != field):
+        raise GaiaError('Waypoint readback did not match the expected edit')
+    print(f'Disposable waypoint {field} updated and verified by GET.')
+
+
+def check_waypoint_move(client, before, folder_id):
+    waypoint_id = before['id']
+    try:
+        client.move_waypoint(waypoint_id, None)
+        outside = client.get('waypoints', waypoint_id)
+        if ('parent_folder_id' not in outside
+                or outside['parent_folder_id'] is not None):
+            raise GaiaError('Waypoint did not read back at the top level')
+        print('Move out of test folder verified by GET.')
+    finally:
+        try:
+            current = client.get('waypoints', waypoint_id)
+            if ('parent_folder_id' in current
+                    and current['parent_folder_id'] is None):
+                client.move_waypoint(waypoint_id, folder_id)
+                current = client.get('waypoints', waypoint_id)
+            if current.get('parent_folder_id') != folder_id:
+                raise GaiaError('Waypoint folder did not match')
+        except GaiaError:
+            raise GaiaError('Could not verify restoration. Check the '
+                            'disposable waypoint in Gaia.') from None
+    fields = ('name', 'notes', 'geometry', 'public', 'sync_to_mobile')
+    if any(current.get(key) != before.get(key) for key in fields):
+        raise GaiaError('Waypoint returned, but other fields changed')
+    print('Move back into test folder verified by GET.')
+
+
+def check_waypoint_archive(client, before, folder_id):
+    waypoint_id = before['id']
+    if before.get('archived') is not False:
+        raise GaiaError('Disposable waypoint is already archived')
+    try:
+        archived = client.archive_waypoint(waypoint_id)
+        if archived.get('archived') is not True:
+            raise GaiaError('Archive response did not confirm the change')
+        current = client.get('waypoints', waypoint_id)
+        if current.get('archived') is not True:
+            raise GaiaError('Archive state did not read back')
+        print('Archive verified by GET.')
+    finally:
+        current = client.get('waypoints', waypoint_id)
+        if current.get('archived') is True:
+            restored = client.unarchive_waypoint(waypoint_id)
+            if restored.get('archived') is not False:
+                raise GaiaError('Unarchive response did not confirm restore')
+            current = client.get('waypoints', waypoint_id)
+        if current.get('archived') is not False:
+            raise GaiaError('Could not verify unarchive. Check the waypoint.')
+    if current.get('parent_folder_id') != folder_id:
+        raise GaiaError('Waypoint is active but no longer in its test folder')
+    fields = ('name', 'notes', 'geometry', 'public', 'sync_to_mobile')
+    if any(current.get(key) != before.get(key) for key in fields):
+        raise GaiaError('Waypoint restored, but other fields changed')
+    print('Unarchive and folder membership verified by GET.')
+
+
+def read_clipboard():
+    try:
+        result = subprocess.run(
+            ['powershell.exe', '-NoProfile', '-NonInteractive',
+             '-Command', 'Get-Clipboard -Raw -ErrorAction Stop'],
+            capture_output=True, text=True, timeout=5)
+    except (OSError, UnicodeError, subprocess.TimeoutExpired):
+        sys.exit('Could not read the Windows clipboard.')
+    if result.returncode:
+        sys.exit('Could not read the Windows clipboard.')
+    return result.stdout.strip()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--clipboard', action='store_true',
+                        help='Read the sessionid from the Windows clipboard')
+    edits = parser.add_mutually_exclusive_group()
+    edits.add_argument('--test-waypoint-notes', action='store_true',
+                       help='Update and verify the disposable waypoint notes')
+    edits.add_argument('--test-waypoint-rename', action='store_true',
+                       help='Rename and verify the disposable waypoint')
+    edits.add_argument('--test-waypoint-move', action='store_true',
+                       help='Move the disposable waypoint out and back')
+    edits.add_argument('--test-waypoint-archive', action='store_true',
+                       help='Archive and restore the disposable waypoint')
+    args = parser.parse_args()
+    if not sys.stdin.isatty():
+        sys.exit('Run in an interactive terminal.')
+    email = input('Personal Gaia account email: ').strip()
+    if args.clipboard:
+        token = read_clipboard()
+    else:
+        token = getpass.getpass('Personal Gaia sessionid (hidden): ').strip()
+    if not token or not token.isascii() or not token.isalnum():
+        sys.exit('Expected only the sessionid value.')
+    with requests.Session() as session:
+        session.trust_env = False
+        session.cookies.set('sessionid', token, domain='www.gaiagps.com',
+                            path='/', secure=True)
+        try:
+            client = GaiaV3(session)
+            if (args.test_waypoint_notes or args.test_waypoint_rename
+                    or args.test_waypoint_move
+                    or args.test_waypoint_archive):
+                # The browser's CSRF cookie must belong to this session.
+                if args.clipboard:
+                    input('Copy the Gaia csrftoken cookie, then press Enter. ')
+                    csrf = read_clipboard()
+                else:
+                    csrf = getpass.getpass('Gaia csrftoken (hidden): ').strip()
+                if not csrf or not csrf.isascii() or not csrf.isalnum():
+                    sys.exit('Expected only the csrftoken cookie value.')
+                session.cookies.set('csrftoken', csrf, secure=True,
+                                    domain='www.gaiagps.com', path='/')
+                check_waypoint_edit(client, email,
+                                    rename=args.test_waypoint_rename,
+                                    move=args.test_waypoint_move,
+                                    archive=args.test_waypoint_archive)
+            else:
+                check(client, email)
+        except GaiaError as exc:
+            sys.exit(str(exc))
+
+
+if __name__ == '__main__':
+    main()

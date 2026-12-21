@@ -1,0 +1,114 @@
+Gaia v3 client
+==============
+
+This unofficial Python interface follows requests observed in Gaia's
+web app. The original GaiaClient and CLI retain their existing behavior.
+
+Example
+-------
+
+Pass a requests.Session already authenticated for www.gaiagps.com.
+An existing GaiaClient exposes its session as ``legacy.s``.
+The caller closes the session. No HAR is needed at runtime.
+
+.. code-block:: python
+
+    from gaiagps.v3 import GaiaV3
+
+    def route_profile(session, route_id):
+        gaia = GaiaV3(session)
+        route = gaia.get("routes", route_id)
+        points = list(gaia.items("waypoints", route_id=route_id,
+                                 public_link=route.get("public_link")))
+        return route["geometry"], route["stats"], points
+
+    def folder_routes(session, folder):
+        return list(GaiaV3(session).items(
+            "routes", parent_folder_id=folder["id"],
+            public_link=folder.get("public_link")))
+
+Start with ``gaia.items("folders")`` or ``gaia.items("routes")`` to
+discover IDs. Those calls yield dictionaries lazily. Fetch detail only
+when needed. To request geometry in a route listing, pass
+``exclude_geometry=False`` to omit the exclusion flag. Only the
+folder-scoped route listing was observed returning full geometry.
+
+Requests and responses
+----------------------
+
+Paths are relative to ``https://www.gaiagps.com/api/v3/``.
+For ``folders``, ``routes``, ``tracks`` and ``waypoints`` use
+``GET {resource}/`` or ``GET {resource}/{uuid}/``.
+Details return a single object. Lists have ``count`` (integer),
+``next`` and ``previous`` (URL or null), and ``results`` (object array).
+
+* ``items`` sends ``limit`` (default 500, client range 1 to 1000)
+  and ``offset`` (initially 0). It advances by rows returned and
+  checks the count and next-page signal without following arbitrary URLs.
+  Repeated pages and incomplete responses raise GaiaError. Repeated
+  folder IDs within a page were observed and are preserved.
+* Top-level lists for the four resources default to ``archived=false``.
+  Use ``archived=True`` for archived records. Top-level routes and tracks
+  default to ``exclude-geometry=true``.
+* ``parent_folder_id`` becomes ``parent-folder-id`` for direct children.
+  Request each child type separately. For nested folders, list folders
+  with that filter and keep a visited-ID set when descending.
+* Waypoints accept ``route_id`` or ``track_id``. Photos accept
+  ``track_id`` or ``waypoint_id``. These map to hyphenated query names.
+  Choose one relationship per request. Related queries omit ``archived``
+  by default. Gaia sent ``public-link`` on detail and relationship
+  requests. Pass ``public_link`` from the authorized context if needed.
+* ``areas/`` and ``photos/`` are experimental collections. Only empty
+  filtered results were observed. Photo pagination and unfiltered
+  requests for both types remain unverified.
+
+Object shapes
+-------------
+
+Records retain server field names, extra fields and nulls. Shared fields
+include ``id``, ``name``, ``parent_folder_id``, ``create_date``,
+``last_updated``, ``archived``, ``public``, ``sync_to_mobile``,
+``access_level`` and ``public_link``. Treat links, notes, identifiers
+and coordinates as private.
+
+* Routes and tracks returned ``MultiLineString`` geometry.
+  ``coordinates`` contains segments, each containing four-value
+  positions. Preserve all dimensions and segment boundaries.
+  The fourth value's meaning and units are unverified.
+* ``stats`` includes ``distance``, ``ascent``, ``descent``,
+  ``min_elevation``, ``max_elevation``, ``average_speed``, ``max_speed``,
+  ``moving_speed``, ``moving_time``, ``stopped_time`` and ``total_time``.
+  Values can be null. No conversions are applied.
+* Waypoints use Point geometry with two coordinates and separate
+  ``elevation``, marker fields and ``track_id``. A route's waypoints
+  can carry the route UUID in ``track_id``.
+* Folders include ``has_shared_access``. The website also used the legacy
+  ``/api/objects/folder/{uuid}/summary/`` for summaries.
+
+Limits and verification
+-----------------------
+
+Default connect and read timeouts are 5 and 30 seconds. Redirects
+and HTTP 401 raise SessionExpired. Other HTTP failures, transport errors
+and malformed pages raise GaiaError. There are no automatic retries.
+Avoid logging query strings or raw records.
+
+Run ``python -m pytest -q gaiagps/tests/test_v3.py`` for synthetic
+fixtures. Offline replay verified response handling only. Authentication
+and live behavior remain unverified. One map capture ended early.
+Only complete entries were examined. Keep HARs outside the repository.
+
+Other observed paths include ``user/``, ``map-sources/catalog/``,
+``adventure-modes/`` and a redirect from ``photos/{uuid}/image/``.
+These are outside the client. No direct file export contract was verified.
+
+Editing waypoint notes
+----------------------
+
+``gaia.update_waypoint_notes(waypoint_id, "New notes")`` sends a JSON
+object with only the ``notes`` field to ``PATCH waypoints/{uuid}/``.
+Use an empty string to clear the field. The authenticated session needs
+its Gaia ``csrftoken`` cookie, which the client also sends as
+``X-CSRFToken``. The method returns the updated waypoint and checks
+its ID and notes. If the connection fails, read the waypoint before
+retrying to see whether Gaia applied the edit.
