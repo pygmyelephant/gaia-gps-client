@@ -135,8 +135,9 @@ with a new UUID, UTC timestamps, MultiLineString geometry and placeholder
 statistics. Gaia returned HTTP 201 with an array containing the route,
 calculated statistics and an extra coordinate per point. The method
 returns that record after checking the ID, metadata and XYZ values.
-Creation is private, active, top-level and excludes mobile sync.
-Use a separate move to put the route in a folder.
+Creation is private and active and excludes mobile sync. Pass a folder
+UUID as ``folder_id`` to set ``parent_folder_id`` in the initial POST.
+Omit it or pass ``None`` to create the route at the top level.
 If confirmation fails, check the UUID in the error
 before retrying. Each call generates a new UUID.
 

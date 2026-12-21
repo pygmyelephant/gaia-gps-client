@@ -1,6 +1,7 @@
 """Synthetic fixtures based on Gaia's observed response shapes."""
 
 import unittest
+from uuid import UUID
 from unittest.mock import Mock, patch
 
 import requests
@@ -260,6 +261,24 @@ class TestRouteCreationUnit(unittest.TestCase):
         self.assertEqual(route['create_date'], route['last_updated'])
         self.assertTrue(route['create_date'].endswith('Z'))
 
+    def test_create_route_directly_in_folder(self):
+        saved = dict(self.result, parent_folder_id=FOLDER)
+        self.session.post.return_value = response([saved], 201)
+        with patch.object(self.session, 'patch') as move:
+            actual = self.client.create_route(
+                LINE['name'], self.segments, notes='test',
+                folder_id=UUID(FOLDER))
+        self.assertEqual(actual, saved)
+        route, = self.session.post.call_args.kwargs['json']
+        self.assertEqual(route['parent_folder_id'], FOLDER)
+        move.assert_not_called()
+
+    def test_create_checks_folder_in_response(self):
+        self.session.post.return_value = response([self.result], 201)
+        with self.assertRaisesRegex(GaiaError, ROUTE):
+            self.client.create_route(
+                LINE['name'], self.segments, notes='test', folder_id=FOLDER)
+
     def test_invalid_input_never_posts(self):
         for segments in ([], [[]], [[[1, 2, 3]]],
                          [[[0, 0], [1, 1]]], [[[0, 0, 0], [0, 91, 0]]],
@@ -268,6 +287,8 @@ class TestRouteCreationUnit(unittest.TestCase):
                 self.client.create_route('test', segments)
         with self.assertRaises(ValueError):
             self.client.create_route(' ', self.segments)
+        with self.assertRaises(ValueError):
+            self.client.create_route('test', self.segments, folder_id='../')
         self.session.post.assert_not_called()
 
     def test_requires_gaia_csrf(self):

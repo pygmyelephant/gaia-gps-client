@@ -49,17 +49,20 @@ def disposable_folder_id(client):
     return next(iter(folder_ids))
 
 
-def check_route_create(client, email):
+def check_route_create(client, email, *, in_folder=False):
     verify_account(client, email)
-    disposable_folder_id(client)
-    name = 'Codex disposable route (Python create)'
+    test_folder_id = disposable_folder_id(client)
+    folder_id = test_folder_id if in_folder else None
+    name = ('Codex disposable route (Python create in folder)' if in_folder
+            else 'Codex disposable route (Python create)')
     if any(row.get('name') == name for row in client.items('routes')):
         raise GaiaError('Test route already exists. No POST sent.')
     segments = [[[-119.533376, 37.745739, 2684.5],
                  [-119.533330, 37.745732, 2684.6],
                  [-119.533282, 37.745941, 2688.5]]]
-    created = client.create_route(name, segments, notes='Python v3 POST test')
-    print('Created private top-level route:', created['id'])
+    created = client.create_route(
+        name, segments, notes='Python v3 POST test', folder_id=folder_id)
+    print('Created private route:', created['id'])
     detail = client.get('routes', created['id'])
     fields = ('name', 'notes', 'public', 'privacy_level', 'archived',
               'parent_folder_id', 'sync_to_mobile')
@@ -67,6 +70,8 @@ def check_route_create(client, email):
             or not client._matches_route(detail, segments)
             or not (detail.get('stats') or {}).get('distance')):
         raise GaiaError('Check the created route. GET verification failed.')
+    if in_folder:
+        print(f'Route folder {folder_id} verified by GET.')
     print('Route privacy, metadata, geometry and distance verified by GET.')
 
 
@@ -247,6 +252,8 @@ def main():
                        help='Archive and restore the disposable waypoint')
     edits.add_argument('--test-route-create', action='store_true',
                        help='Create and verify one private top-level route')
+    edits.add_argument('--test-route-create-in-folder', action='store_true',
+                       help='Create and verify a route in the test folder')
     edits.add_argument('--test-route-move', type=UUID, metavar='ROUTE_ID',
                        help='Move the disposable route into the test folder')
     args = parser.parse_args()
@@ -265,7 +272,8 @@ def main():
                             path='/', secure=True)
         try:
             client = GaiaV3(session)
-            if (args.test_route_create or args.test_route_move
+            if (args.test_route_create or args.test_route_create_in_folder
+                    or args.test_route_move
                     or args.test_waypoint_notes
                     or args.test_waypoint_rename
                     or args.test_waypoint_move
@@ -280,8 +288,10 @@ def main():
                     sys.exit('Expected only the csrftoken cookie value.')
                 session.cookies.set('csrftoken', csrf, secure=True,
                                     domain='www.gaiagps.com', path='/')
-                if args.test_route_create:
-                    check_route_create(client, email)
+                if args.test_route_create or args.test_route_create_in_folder:
+                    check_route_create(
+                        client, email,
+                        in_folder=args.test_route_create_in_folder)
                     return
                 if args.test_route_move:
                     check_route_move(client, email, args.test_route_move)

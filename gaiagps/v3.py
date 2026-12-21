@@ -137,12 +137,16 @@ class GaiaV3:
             'Referer': origin + referer,
         }
 
-    def create_route(self, name, segments, *, notes=''):
-        """Create a private hike from segments of (lon, lat, elevation_m)."""
+    def create_route(self, name, segments, *, notes='', folder_id=None):
+        """Create a private hike from segments of (lon, lat, elevation_m).
+
+        Pass a folder UUID to create it there, or None for the top level.
+        """
         if not isinstance(name, str) or not isinstance(notes, str):
             raise TypeError('Expected name and notes as strings')
         if not name.strip():
             raise ValueError('Route name cannot be blank')
+        target = None if folder_id is None else str(UUID(str(folder_id)))
         coordinates = []
         for segment in segments:
             line = []
@@ -165,7 +169,7 @@ class GaiaV3:
         now = now.replace('+00:00', 'Z')
         expected = {
             'id': uid, 'name': name, 'notes': notes, 'archived': False,
-            'parent_folder_id': None, 'privacy_level': 'private',
+            'parent_folder_id': target, 'privacy_level': 'private',
             'public': False, 'sync_to_mobile': False,
         }
         route = {
