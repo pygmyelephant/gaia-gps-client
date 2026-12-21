@@ -94,8 +94,7 @@ and malformed pages raise GaiaError. There are no automatic retries.
 Avoid logging query strings or raw records.
 
 Run ``python -m pytest -q gaiagps/tests/test_v3.py`` for synthetic
-fixtures. Offline replay verified response handling only. Authentication
-and live behavior remain unverified. One map capture ended early.
+fixtures. Synthetic tests require no account. One map capture ended early.
 Only complete entries were examined. Keep HARs outside the repository.
 
 Other observed paths include ``user/``, ``map-sources/catalog/``,
@@ -112,3 +111,31 @@ its Gaia ``csrftoken`` cookie, which the client also sends as
 ``X-CSRFToken``. The method returns the updated waypoint and checks
 its ID and notes. If the connection fails, read the waypoint before
 retrying to see whether Gaia applied the edit.
+
+
+Creating a private hiking route
+-------------------------------
+
+Use an authenticated session with a Gaia ``csrftoken`` cookie. Supply
+one or more segments, each with at least two points in longitude,
+latitude, elevation (metres) order. Supply the complete path. The
+client does not snap points to trails or fetch elevations.
+
+.. code-block:: python
+
+    route = gaia.create_route(
+        "Sample traverse",
+        [[(7.10, 46.10, 1500), (7.11, 46.11, 1530)]],
+        notes="Test hike",
+    )
+    saved = gaia.get("routes", route["id"])
+
+The web app sent a one-element JSON array to ``POST /api/v3/routes/``
+with a new UUID, UTC timestamps, MultiLineString geometry and placeholder
+statistics. Gaia returned HTTP 201 with an array containing the route,
+calculated statistics and an extra coordinate per point. The method
+returns that record after checking the ID, metadata and XYZ values.
+Creation is private, active, top-level and excludes mobile sync.
+The web app moved the route to a folder in a separate PATCH, which
+this method omits. If confirmation fails, check the UUID in the error
+before retrying. Each call generates a new UUID.

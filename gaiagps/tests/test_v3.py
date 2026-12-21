@@ -1,7 +1,7 @@
 """Synthetic fixtures based on Gaia's observed response shapes."""
 
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import requests
 
@@ -189,3 +189,84 @@ class TestV3Unit(unittest.TestCase):
             [{'archived': True}, {'archived': False}])
         with self.assertRaises(TypeError):
             self.client.set_waypoint_archived(POINT, 1)
+
+
+class TestRouteCreationUnit(unittest.TestCase):
+    def setUp(self):
+        self.session = requests.Session()
+        self.addCleanup(self.session.close)
+        self.session.cookies.set('csrftoken', 'sample',
+                                 domain='www.gaiagps.com', secure=True)
+        self.session.post = Mock()
+        self.client = GaiaV3(self.session)
+        self.segments = [[p[:3] for p in line]
+                         for line in LINE['geometry']['coordinates']]
+        self.result = dict(LINE, parent_folder_id=None, archived=False,
+                           privacy_level='private', public=False,
+                           sync_to_mobile=False, notes='test')
+        uid = patch('gaiagps.v3.uuid4', return_value=ROUTE)
+        uid.start()
+        self.addCleanup(uid.stop)
+
+    def create(self):
+        return self.client.create_route(LINE['name'], self.segments,
+                                        notes='test')
+
+    def test_create_private_route(self):
+        self.session.post.return_value = response([self.result], 201)
+        self.assertEqual(self.create(), self.result)
+        call = self.session.post.call_args
+        self.assertEqual(call.args,
+                         ('https://www.gaiagps.com/api/v3/routes/',))
+        self.assertFalse(call.kwargs['allow_redirects'])
+        self.assertEqual(call.kwargs['timeout'], (5, 30))
+        self.assertEqual(call.kwargs['headers'], {
+            'X-CSRFToken': 'sample', 'Origin': 'https://www.gaiagps.com',
+            'Referer': 'https://www.gaiagps.com/map/'})
+        route, = call.kwargs['json']
+        self.assertEqual(route['geometry'], {
+            'type': 'MultiLineString', 'coordinates': self.segments})
+        for key in self.result.keys() - {'geometry', 'stats'}:
+            self.assertEqual(route[key], self.result[key])
+        self.assertEqual(route['stats']['distance'], 0)
+        self.assertEqual(route['activity'], ['hiking'])
+        self.assertEqual(route['routing_mode'], 'pedestrian')
+        self.assertEqual(route['create_date'], route['last_updated'])
+        self.assertTrue(route['create_date'].endswith('Z'))
+
+    def test_invalid_input_never_posts(self):
+        for segments in ([], [[]], [[[1, 2, 3]]],
+                         [[[0, 0], [1, 1]]], [[[0, 0, 0], [0, 91, 0]]],
+                         [[[0, 0, 0], [0, 0, float('nan')]]]):
+            with self.assertRaises(ValueError):
+                self.client.create_route('test', segments)
+        with self.assertRaises(ValueError):
+            self.client.create_route(' ', self.segments)
+        self.session.post.assert_not_called()
+
+    def test_requires_gaia_csrf(self):
+        self.session.cookies.clear()
+        with self.assertRaisesRegex(GaiaError, 'csrftoken'):
+            self.create()
+        self.session.post.assert_not_called()
+
+    def test_unconfirmed_creation(self):
+        row = self.result
+        for data in (row, [], [row, row], [None], [dict(row, id=POINT)],
+                     [dict(row, public=True)], [dict(row, geometry={})]):
+            self.session.post.return_value = response(data, 201)
+            with self.assertRaisesRegex(GaiaError, ROUTE):
+                self.create()
+        self.session.post.return_value = response([row], 200)
+        with self.assertRaisesRegex(GaiaError, 'HTTP 200'):
+            self.create()
+        self.session.post.return_value = response({}, 302)
+        with self.assertRaises(SessionExpired):
+            self.create()
+
+    def test_timeout_reports_id_without_retry(self):
+        self.session.post.side_effect = requests.Timeout('sensitive')
+        with self.assertRaisesRegex(GaiaError, ROUTE) as error:
+            self.create()
+        self.assertNotIn('sensitive', str(error.exception))
+        self.session.post.assert_called_once()

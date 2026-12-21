@@ -1,7 +1,9 @@
 """Access to the Gaia GPS web client's v3 resources."""
 
+from datetime import datetime, timezone
 from http.cookies import SimpleCookie
-from uuid import UUID
+from math import isfinite
+from uuid import UUID, uuid4
 
 import requests
 from requests.cookies import get_cookie_header
@@ -37,16 +39,21 @@ class GaiaV3:
         return self._json_response(response)
 
     @staticmethod
-    def _json_response(response):
+    def _decode(response, expected_status):
         status = response.status_code
         if status == 401 or 300 <= status < 400:
             raise SessionExpired('Check your Gaia session')
-        if status != 200:
+        if status != expected_status:
             raise GaiaError(f'Gaia returned HTTP {status}')
         try:
             data = response.json()
         except ValueError:
             raise GaiaError('Expected JSON from Gaia') from None
+        return data
+
+    @classmethod
+    def _json_response(cls, response):
+        data = cls._decode(response, 200)
         if not isinstance(data, dict):
             raise GaiaError('Expected a JSON object')
         return data
@@ -97,21 +104,105 @@ class GaiaV3:
         """Unarchive a waypoint."""
         return self.set_waypoint_archived(waypoint_id, False)
 
-    def _patch_waypoint(self, waypoint_id, field, value):
-        uid = str(UUID(str(waypoint_id)))
-        url = f'{self._base}waypoints/{uid}/'
-        prepared = requests.Request('PATCH', url).prepare()
+    def _write_headers(self, method, url, referer):
+        prepared = requests.Request(method, url).prepare()
         cookies = SimpleCookie(
             get_cookie_header(self._session.cookies, prepared) or '')
         token = cookies.get('csrftoken')
         if token is None or not token.value:
             raise GaiaError('A Gaia csrftoken cookie is required for edits')
         origin = 'https://www.gaiagps.com'
-        headers = {
+        return {
             'X-CSRFToken': token.value,
             'Origin': origin,
-            'Referer': f'{origin}/datasummary/waypoint/{uid}/',
+            'Referer': origin + referer,
         }
+
+    def create_route(self, name, segments, *, notes=''):
+        """Create a private hike from segments of (lon, lat, elevation_m)."""
+        if not isinstance(name, str) or not isinstance(notes, str):
+            raise TypeError('Expected name and notes as strings')
+        if not name.strip():
+            raise ValueError('Route name cannot be blank')
+        coordinates = []
+        for segment in segments:
+            line = []
+            for point in segment:
+                if (not isinstance(point, (list, tuple)) or len(point) != 3
+                        or not all(type(v) in (float, int) and isfinite(v)
+                                   for v in point)
+                        or not -180 <= point[0] <= 180
+                        or not -90 <= point[1] <= 90):
+                    raise ValueError('Expected longitude, latitude, elevation')
+                line.append(list(point))
+            if len(line) < 2:
+                raise ValueError('Each segment needs at least two points')
+            coordinates.append(line)
+        if not coordinates:
+            raise ValueError('Expected at least one segment')
+
+        uid = str(uuid4())
+        now = datetime.now(timezone.utc).isoformat(timespec='milliseconds')
+        now = now.replace('+00:00', 'Z')
+        expected = {
+            'id': uid, 'name': name, 'notes': notes, 'archived': False,
+            'parent_folder_id': None, 'privacy_level': 'private',
+            'public': False, 'sync_to_mobile': False,
+        }
+        route = {
+            **expected, 'type': 'route', 'isLocallyCreated': True,
+            'geometry': {'type': 'MultiLineString',
+                         'coordinates': coordinates},
+            'access_level': 'OWNER', 'activity': ['hiking'],
+            'routing_mode': 'pedestrian', 'hex_color': '#4ABD32',
+            'create_date': now, 'last_updated': now, 'imported': False,
+            'copied_track_id': None, 'cover_photo_id': None,
+            'created_by': None, 'public_link': None,
+            'stats': {'ascent': 0, 'descent': 0, 'distance': 0,
+                      'max_elevation': None, 'min_elevation': None},
+        }
+        url = self._base + 'routes/'
+        headers = self._write_headers('POST', url, '/map/')
+        try:
+            response = self._session.post(
+                url, json=[route], headers=headers, timeout=self.timeout,
+                allow_redirects=False)
+            rows = self._decode(response, 201)
+        except SessionExpired:
+            raise
+        except (requests.RequestException, GaiaError) as exc:
+            reason = (str(exc) if isinstance(exc, GaiaError)
+                      else 'Transport error')
+            raise GaiaError(
+                f'{reason}. Check route {uid} before retrying.') from None
+        if (not isinstance(rows, list) or len(rows) != 1
+                or not isinstance(rows[0], dict)
+                or any(k not in rows[0] or rows[0][k] != v
+                       for k, v in expected.items())
+                or not self._matches_route(rows[0], coordinates)):
+            raise GaiaError(
+                f'Creation unconfirmed. Check route {uid} before retrying.')
+        return rows[0]
+
+    @staticmethod
+    def _matches_route(row, coordinates):
+        # Gaia appends a fourth ordinate to each submitted XYZ point.
+        geometry = row.get('geometry')
+        if (not isinstance(geometry, dict)
+                or geometry.get('type') != 'MultiLineString'):
+            return False
+        lines = geometry.get('coordinates')
+        return (isinstance(lines, list)
+                and all(isinstance(line, list)
+                        and all(isinstance(p, list) for p in line)
+                        for line in lines)
+                and [[p[:3] for p in line] for line in lines] == coordinates)
+
+    def _patch_waypoint(self, waypoint_id, field, value):
+        uid = str(UUID(str(waypoint_id)))
+        url = f'{self._base}waypoints/{uid}/'
+        headers = self._write_headers(
+            'PATCH', url, f'/datasummary/waypoint/{uid}/')
         try:
             response = self._session.patch(
                 url, json={field: value}, headers=headers,

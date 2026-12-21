@@ -40,6 +40,30 @@ def check(client, email):
         print(f'{kind}: sample detail passed')
 
 
+def check_route_create(client, email):
+    verify_account(client, email)
+    folder_ids = {row['id'] for row in client.items('folders')
+                  if row.get('name') == 'Codex Gaia write test 2026-12-18'}
+    if len(folder_ids) != 1:
+        raise GaiaError('Expected exactly one disposable folder')
+    name = 'Codex disposable route (Python create)'
+    if any(row.get('name') == name for row in client.items('routes')):
+        raise GaiaError('Test route already exists. No POST sent.')
+    segments = [[[-119.533376, 37.745739, 2684.5],
+                 [-119.533330, 37.745732, 2684.6],
+                 [-119.533282, 37.745941, 2688.5]]]
+    created = client.create_route(name, segments, notes='Python v3 POST test')
+    print('Created private top-level route:', created['id'])
+    detail = client.get('routes', created['id'])
+    fields = ('name', 'notes', 'public', 'privacy_level', 'archived',
+              'parent_folder_id', 'sync_to_mobile')
+    if (any(k not in detail or detail[k] != created[k] for k in fields)
+            or not client._matches_route(detail, segments)
+            or not (detail.get('stats') or {}).get('distance')):
+        raise GaiaError('Check the created route. GET verification failed.')
+    print('Route privacy, metadata, geometry and distance verified by GET.')
+
+
 def check_waypoint_edit(client, email, *, rename=False, move=False,
                         archive=False):
     verify_account(client, email)
@@ -181,6 +205,8 @@ def main():
                        help='Move the disposable waypoint out and back')
     edits.add_argument('--test-waypoint-archive', action='store_true',
                        help='Archive and restore the disposable waypoint')
+    edits.add_argument('--test-route-create', action='store_true',
+                       help='Create and verify one private top-level route')
     args = parser.parse_args()
     if not sys.stdin.isatty():
         sys.exit('Run in an interactive terminal.')
@@ -197,7 +223,8 @@ def main():
                             path='/', secure=True)
         try:
             client = GaiaV3(session)
-            if (args.test_waypoint_notes or args.test_waypoint_rename
+            if (args.test_route_create or args.test_waypoint_notes
+                    or args.test_waypoint_rename
                     or args.test_waypoint_move
                     or args.test_waypoint_archive):
                 # The browser's CSRF cookie must belong to this session.
@@ -210,6 +237,9 @@ def main():
                     sys.exit('Expected only the csrftoken cookie value.')
                 session.cookies.set('csrftoken', csrf, secure=True,
                                     domain='www.gaiagps.com', path='/')
+                if args.test_route_create:
+                    check_route_create(client, email)
+                    return
                 check_waypoint_edit(client, email,
                                     rename=args.test_waypoint_rename,
                                     move=args.test_waypoint_move,
