@@ -4,6 +4,29 @@ Gaia v3 client
 This unofficial Python interface follows requests observed in Gaia's
 web app. The original GaiaClient and CLI retain their existing behavior.
 
+Development scope
+-----------------
+
+Future write support focuses on folders, routes, and waypoints. The
+following capabilities are outside the current development scope:
+
+* Archiving and unarchiving. Existing waypoint archive and unarchive
+  methods are available. Further archive support is out of scope.
+* Deletion. The v3 client does not expose delete operations.
+* Track management. The v3 client supports listing tracks and reading
+  their details. Track creation and edits are out of scope.
+
+This scope applies to the v3 client. See the README for the original
+GaiaClient and CLI commands.
+
+Planned features
+----------------
+
+* Export a single Gaia route as a GPX file containing only that route.
+* Retrieve Gaia's GPX download link for a single route for storage in
+  the CRM. Verify whether the link requires authentication or expires
+  before using it as a persistent CRM reference.
+
 Example
 -------
 
@@ -176,6 +199,17 @@ summary and sends the title and existing metadata through
 cookie. A successful rename submission returns HTTP 202 with an empty
 body. Use ``gaia.get_folder_summary(folder_id)`` to confirm the saved
 ``title`` and parent ID in ``folder``.
+
+
+Moving a folder
+---------------
+
+``gaia.move_folder(folder_id, parent_folder_id)`` moves a folder under
+another folder. It reads the current summary, keeps the title and
+metadata, and uses the same legacy PUT as a rename. The request keeps
+the current parent in ``folder`` and sends the destination in
+``parent_folder_id``. After HTTP 202, use ``get_folder_summary()`` to
+verify the new parent in ``folder`` and compare the child IDs.
 
 
 Creating a waypoint

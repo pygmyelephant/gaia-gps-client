@@ -125,6 +125,17 @@ class GaiaV3:
     def rename_folder(self, folder_id, name):
         """Submit a folder rename. Read its summary to confirm the title."""
         self._validate_folder_name(name)
+        self._update_folder(folder_id, name=name)
+
+    def move_folder(self, folder_id, parent_folder_id):
+        """Submit a move to another folder. Read the summary to confirm."""
+        uid = str(UUID(str(folder_id)))
+        parent = str(UUID(str(parent_folder_id)))
+        if uid == parent:
+            raise ValueError('A folder cannot be its own parent')
+        self._update_folder(uid, parent=parent)
+
+    def _update_folder(self, folder_id, *, name=None, parent=None):
         uid = str(UUID(str(folder_id)))
         url = f'{self._folder_base}{uid}/'
         headers = self._write_headers('PUT', url, '/map/')
@@ -140,13 +151,19 @@ class GaiaV3:
         if 'folder' not in summary or 'revision' not in summary:
             raise GaiaError('Folder summary is missing its parent or revision')
         payload = {key: summary[key] for key in fields if key in summary}
-        payload.update(title=name, parent_folder_id=summary['folder'])
+        if name is None:
+            name = summary.get('title')
+            if not isinstance(name, str) or not name.strip():
+                raise GaiaError('Folder summary is missing its title')
+        # In a move, folder still describes the current parent.
+        payload.update(title=name, parent_folder_id=(
+            summary['folder'] if parent is None else parent))
         try:
             response = self._session.put(
                 url, json=payload, headers=headers,
                 timeout=self.timeout, allow_redirects=False)
         except requests.RequestException:
-            raise GaiaError('Folder rename outcome unknown. '
+            raise GaiaError('Folder update outcome unknown. '
                             'Read the folder before retrying.') from None
         self._check_status(response, 202)
 

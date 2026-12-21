@@ -81,6 +81,64 @@ def check_folder_create_rename(client, email):
     print(f'Renamed subfolder name and parent {parent} verified by GET.')
 
 
+def check_folder_move(client, email, folder_id, destination_id):
+    verify_account(client, email)
+    folder_id, destination_id = str(folder_id), str(destination_id)
+    parent = disposable_folder_id(client)
+    if destination_id in (parent, folder_id):
+        raise GaiaError('Choose a different destination folder.')
+    before = client.get_folder_summary(folder_id)
+    destination = client.get_folder_summary(destination_id)
+    if (before.get('title') != 'Codex folder API test (Python renamed)'
+            or before.get('folder') != parent
+            or before.get('public') is not False):
+        raise GaiaError('Expected the private disposable subfolder.')
+    if destination.get('public') is not False or destination.get('is_shared'):
+        raise GaiaError('Expected a private, unshared destination folder.')
+
+    content_fields = ('children', 'folders', 'routes', 'waypoints', 'tracks',
+                      'areas', 'maps', 'mapSources', 'photos')
+
+    def content_ids(row):
+        contents = {}
+        for field in content_fields:
+            if field not in row:
+                continue
+            members = row[field]
+            if not isinstance(members, list):
+                raise GaiaError(f'Unexpected folder {field} response.')
+            ids = [item.get('id') if isinstance(item, dict) else item
+                   for item in members]
+            if any(not isinstance(uid, str) for uid in ids):
+                raise GaiaError(f'Missing IDs in folder {field} response.')
+            contents[field] = sorted(ids)
+        return contents
+
+    baseline = content_ids(before)
+    if not baseline.get('waypoints'):
+        raise GaiaError('The disposable subfolder is missing its waypoint.')
+    client.move_folder(folder_id, destination_id)
+    for attempt in range(5):
+        after = client.get_folder_summary(folder_id)
+        if after.get('folder') == destination_id:
+            break
+        if attempt < 4:
+            time.sleep(1)
+    else:
+        raise GaiaError('New folder parent did not read back after the move.')
+    if (after.get('title') != before['title']
+            or after.get('public') is not False
+            or content_ids(after) != baseline):
+        raise GaiaError('Folder title, privacy or contents differ after move.')
+    for waypoint_id in baseline['waypoints']:
+        waypoint = client.get('waypoints', waypoint_id)
+        if waypoint.get('parent_folder_id') != folder_id:
+            raise GaiaError('Waypoint parent differs after folder move.')
+    print(f'Folder {folder_id} moved to {destination_id}, verified by GET.')
+    print('Folder title, privacy and child IDs verified unchanged by GET.')
+    print('Waypoint parent verified by detail GET.')
+
+
 def check_waypoint_create(client, email, folder_id):
     verify_account(client, email)
     folder_id = str(folder_id)
@@ -412,6 +470,9 @@ def main():
                        help='Create a waypoint in the disposable subfolder')
     edits.add_argument('--test-route-geometry', type=UUID, metavar='ROUTE_ID',
                        help='Update geometry on the disposable HAR route')
+    edits.add_argument('--test-folder-move', type=UUID, nargs=2,
+                       metavar=('FOLDER_ID', 'DESTINATION_ID'),
+                       help='Move the disposable subfolder and verify it')
     args = parser.parse_args()
     if not sys.stdin.isatty():
         sys.exit('Run in an interactive terminal.')
@@ -430,7 +491,7 @@ def main():
             client = GaiaV3(session)
             if (args.test_route_create or args.test_route_create_in_folder
                     or args.test_waypoint_create
-                    or args.test_folder_create_rename
+                    or args.test_folder_create_rename or args.test_folder_move
                     or args.test_route_geometry
                     or args.test_route_move or args.test_route_edit
                     or args.test_waypoint_notes
@@ -450,6 +511,9 @@ def main():
                 if args.test_waypoint_create:
                     check_waypoint_create(
                         client, email, args.test_waypoint_create)
+                    return
+                if args.test_folder_move:
+                    check_folder_move(client, email, *args.test_folder_move)
                     return
                 if args.test_folder_create_rename:
                     check_folder_create_rename(client, email)

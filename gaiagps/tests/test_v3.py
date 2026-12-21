@@ -374,6 +374,38 @@ class TestV3Unit(unittest.TestCase):
                 self.client.update_route_geometry(ROUTE, segments)
         self.session.patch.assert_not_called()
 
+    def test_move_folder_sends_new_parent_and_keeps_current_metadata(self):
+        self.session.cookies = requests.cookies.RequestsCookieJar()
+        self.session.cookies.set('csrftoken', 'sample',
+                                 domain='www.gaiagps.com', secure=True)
+        self.session.get.return_value = response({
+            'id': FOLDER, 'folder': ROUTE, 'title': 'Original title',
+            'revision': 123, 'notes': 'Original notes', 'photos': [],
+            'waypoints': [POINT],
+        })
+        empty = Mock(status_code=202)
+        self.session.put.return_value = empty
+        self.assertIsNone(self.client.move_folder(FOLDER, POINT))
+        url = f'https://www.gaiagps.com/api/objects/folder/{FOLDER}/'
+        self.session.get.assert_called_once_with(
+            url + 'summary/', params={}, timeout=(5, 30),
+            allow_redirects=False)
+        self.session.put.assert_called_once_with(
+            url, json={'title': 'Original title', 'parent_folder_id': POINT,
+                       'folder': ROUTE, 'revision': 123,
+                       'notes': 'Original notes', 'photos': []},
+            headers={'X-CSRFToken': 'sample',
+                     'Origin': 'https://www.gaiagps.com',
+                     'Referer': 'https://www.gaiagps.com/map/'},
+            timeout=(5, 30), allow_redirects=False)
+        empty.json.assert_not_called()
+
+    def test_move_folder_rejects_self_as_parent(self):
+        with self.assertRaises(ValueError):
+            self.client.move_folder(FOLDER, FOLDER)
+        self.session.get.assert_not_called()
+        self.session.put.assert_not_called()
+
 
 class TestRouteCreationUnit(unittest.TestCase):
     def setUp(self):
