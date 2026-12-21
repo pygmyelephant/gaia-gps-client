@@ -176,6 +176,52 @@ def check_route_edit(client, email, route_id):
     print('Route notes, name, folder, privacy and geometry verified by GET.')
 
 
+def check_route_geometry(client, email, route_id):
+    verify_account(client, email)
+    folder_id = disposable_folder_id(client)
+    before = client.get('routes', route_id)
+    if (before.get('name') != 'Codex disposable route'
+            or before.get('parent_folder_id') != folder_id
+            or before.get('public') is not False
+            or before.get('archived') is not False):
+        raise GaiaError('Expected the private disposable route from the HAR.')
+
+    geometry = before.get('geometry') or {}
+    coordinates = geometry.get('coordinates')
+    original_endpoint = [-119.468976, 37.762383, 2507.796875]
+    if (geometry.get('type') != 'MultiLineString'
+            or not coordinates or not coordinates[-1]
+            or coordinates[-1][-1][:3] != original_endpoint):
+        raise GaiaError('Route endpoint differs from the captured baseline.')
+    old_stats = before.get('stats')
+    keys = ('distance', 'ascent', 'descent')
+    if (not isinstance(old_stats, dict)
+            or not all(k in old_stats for k in keys)):
+        raise GaiaError('The route baseline is missing statistics.')
+
+    # Change one endpoint while keeping the other points and their measures.
+    segments = [list(line) for line in coordinates]
+    segments[-1][-1] = [-119.468976, 37.763383, 2527.796875]
+    client.update_route_geometry(route_id, segments)
+
+    for delay in (0, 5):
+        if delay:
+            time.sleep(delay)
+        after = client.get('routes', route_id)
+        if (after.get('parent_folder_id') != folder_id
+                or after.get('public') is not False
+                or not client._matches_route(after, segments)):
+            raise GaiaError(
+                'Route geometry or folder GET verification failed.')
+        stats = after.get('stats')
+        if not isinstance(stats, dict) or not all(k in stats for k in keys):
+            raise GaiaError('Route statistics were absent after the edit.')
+        print(f'GET after {delay}s verified ID, geometry and folder.')
+        print(f'Stats changed since baseline: {stats != old_stats}')
+        for key in keys:
+            print(f'{key}: {old_stats[key]} -> {stats[key]}')
+
+
 def check_route_move(client, email, route_id):
     verify_account(client, email)
     folder_id = disposable_folder_id(client)
@@ -364,6 +410,8 @@ def main():
     edits.add_argument('--test-waypoint-create', type=UUID,
                        metavar='FOLDER_ID',
                        help='Create a waypoint in the disposable subfolder')
+    edits.add_argument('--test-route-geometry', type=UUID, metavar='ROUTE_ID',
+                       help='Update geometry on the disposable HAR route')
     args = parser.parse_args()
     if not sys.stdin.isatty():
         sys.exit('Run in an interactive terminal.')
@@ -383,6 +431,7 @@ def main():
             if (args.test_route_create or args.test_route_create_in_folder
                     or args.test_waypoint_create
                     or args.test_folder_create_rename
+                    or args.test_route_geometry
                     or args.test_route_move or args.test_route_edit
                     or args.test_waypoint_notes
                     or args.test_waypoint_rename
@@ -412,6 +461,10 @@ def main():
                     return
                 if args.test_route_move:
                     check_route_move(client, email, args.test_route_move)
+                    return
+                if args.test_route_geometry:
+                    check_route_geometry(client, email,
+                                         args.test_route_geometry)
                     return
                 if args.test_route_edit:
                     check_route_edit(client, email, args.test_route_edit)

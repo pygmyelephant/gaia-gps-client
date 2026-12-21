@@ -344,6 +344,36 @@ class TestV3Unit(unittest.TestCase):
             self.client.create_waypoint('Test', 0, 0, folder_id='../')
         self.session.post.assert_not_called()
 
+    def test_update_route_geometry_accepts_server_expanded_points(self):
+        self.session.cookies = requests.cookies.RequestsCookieJar()
+        self.session.cookies.set('csrftoken', 'sample',
+                                 domain='www.gaiagps.com', secure=True)
+        self.session.patch.return_value = response(LINE)
+        segments = [[(0, 0, 100), (0, 0.001, 112, 1)],
+                    [(0, 0.001, 112), (0, 0.002, 108)]]
+        self.assertEqual(self.client.update_route_geometry(ROUTE, segments),
+                         LINE)
+        self.session.patch.assert_called_once_with(
+            f'https://www.gaiagps.com/api/v3/routes/{ROUTE}/',
+            json={'id': ROUTE, 'geometry': {
+                'type': 'MultiLineString',
+                'coordinates': [[list(p) for p in line]
+                                for line in segments]}},
+            headers={'X-CSRFToken': 'sample',
+                     'Origin': 'https://www.gaiagps.com',
+                     'Referer': 'https://www.gaiagps.com/map/'},
+            timeout=(5, 30), allow_redirects=False)
+        segments[0][1] = (0, 0.001, 113, 1)
+        with self.assertRaisesRegex(GaiaError, 'route geometry'):
+            self.client.update_route_geometry(ROUTE, segments)
+
+    def test_update_route_geometry_validation(self):
+        for segments in ([], [[(0, 0, 1)]],
+                         [[(0, 0, 0), (0, 0, 0, float('inf'))]]):
+            with self.assertRaises(ValueError):
+                self.client.update_route_geometry(ROUTE, segments)
+        self.session.patch.assert_not_called()
+
 
 class TestRouteCreationUnit(unittest.TestCase):
     def setUp(self):

@@ -248,6 +248,13 @@ class GaiaV3:
         return self._patch_route(
             route_id, 'parent_folder_id', target, 'route folder')
 
+    def update_route_geometry(self, route_id, segments):
+        """Replace the full route path using segments of XYZ or XYZM points."""
+        coordinates = self._route_coordinates(segments, dimensions=(3, 4))
+        geometry = {'type': 'MultiLineString', 'coordinates': coordinates}
+        return self._patch_route(route_id, 'geometry', geometry,
+                                 'route geometry')
+
     def _patch_route(self, route_id, field, value, label):
         uid = str(UUID(str(route_id)))
         url = f'{self._base}routes/{uid}/'
@@ -260,8 +267,11 @@ class GaiaV3:
             raise GaiaError('Route edit outcome unknown. '
                             'Read the route before retrying.') from None
         data = self._json_response(response)
-        if (data.get('id') != uid or field not in data
-                or data[field] != value):
+        if field == 'geometry':
+            confirmed = self._matches_route(data, value['coordinates'])
+        else:
+            confirmed = field in data and data[field] == value
+        if data.get('id') != uid or not confirmed:
             raise GaiaError(f'Gaia did not confirm the requested {label}')
         return data
 
@@ -303,22 +313,7 @@ class GaiaV3:
         if not name.strip():
             raise ValueError('Route name cannot be blank')
         target = None if folder_id is None else str(UUID(str(folder_id)))
-        coordinates = []
-        for segment in segments:
-            line = []
-            for point in segment:
-                if (not isinstance(point, (list, tuple)) or len(point) != 3
-                        or not all(type(v) in (float, int) and isfinite(v)
-                                   for v in point)
-                        or not -180 <= point[0] <= 180
-                        or not -90 <= point[1] <= 90):
-                    raise ValueError('Expected longitude, latitude, elevation')
-                line.append(list(point))
-            if len(line) < 2:
-                raise ValueError('Each segment needs at least two points')
-            coordinates.append(line)
-        if not coordinates:
-            raise ValueError('Expected at least one segment')
+        coordinates = self._route_coordinates(segments)
 
         uid = str(uuid4())
         now = datetime.now(timezone.utc).isoformat(timespec='milliseconds')
@@ -364,18 +359,40 @@ class GaiaV3:
         return rows[0]
 
     @staticmethod
+    def _route_coordinates(segments, *, dimensions=(3,)):
+        coordinates = []
+        for segment in segments:
+            line = []
+            for point in segment:
+                if (not isinstance(point, (list, tuple))
+                        or len(point) not in dimensions
+                        or not all(type(v) in (float, int) and isfinite(v)
+                                   for v in point)
+                        or not -180 <= point[0] <= 180
+                        or not -90 <= point[1] <= 90):
+                    raise ValueError('Expected longitude, latitude, elevation')
+                line.append(list(point))
+            if len(line) < 2:
+                raise ValueError('Each segment needs at least two points')
+            coordinates.append(line)
+        if not coordinates:
+            raise ValueError('Expected at least one segment')
+        return coordinates
+
+    @staticmethod
     def _matches_route(row, coordinates):
-        # Gaia appends a fourth ordinate to each submitted XYZ point.
+        # Gaia appends a fourth ordinate to submitted XYZ points.
         geometry = row.get('geometry')
         if (not isinstance(geometry, dict)
                 or geometry.get('type') != 'MultiLineString'):
             return False
         lines = geometry.get('coordinates')
-        return (isinstance(lines, list)
-                and all(isinstance(line, list)
-                        and all(isinstance(p, list) for p in line)
-                        for line in lines)
-                and [[p[:3] for p in line] for line in lines] == coordinates)
+        return (isinstance(lines, list) and len(lines) == len(coordinates)
+                and all(isinstance(line, list) and len(line) == len(expected)
+                        and all(isinstance(point, list)
+                                and point[:len(sent)] == sent
+                                for point, sent in zip(line, expected))
+                        for line, expected in zip(lines, coordinates)))
 
     def _patch_waypoint(self, waypoint_id, field, value):
         uid = str(UUID(str(waypoint_id)))

@@ -188,3 +188,17 @@ its description. The client sends a one-element JSON array to
 The captured pin settings enable mobile sync. The request requires the
 Gaia CSRF cookie and returns the verified record from the HTTP 201
 response array. Read it back with ``gaia.get("waypoints", waypoint["id"])``.
+
+
+Editing route geometry
+----------------------
+
+``gaia.update_route_geometry(route_id, segments)`` replaces the complete
+path with a MultiLineString. Supply at least two points per segment,
+in longitude, latitude, elevation order. A point may carry the fourth
+value returned by Gaia. The method sends the route ID and geometry to
+``PATCH /api/v3/routes/{id}/`` and checks the returned route and coordinates.
+Read the route by GET to confirm its folder and inspect the saved
+statistics. In the live endpoint edit, the first GET showed a new distance,
+while ascent and descent were unchanged in both the first GET and a second
+GET five seconds later.
