@@ -496,7 +496,7 @@ class GaiaV3:
     def items(self, resource, *, parent_folder_id=None, route_id=None,
               track_id=None, waypoint_id=None, public_link=None,
               archived=None, exclude_geometry=None, limit=500):
-        """Yield dictionaries across pages. See doc/source/v3.rst."""
+        """Yield dictionaries across pages. See doc/source/v3.md."""
         if resource not in self._collections:
             raise ValueError('Unsupported collection')
         if type(limit) is not int or not 1 <= limit <= 1000:

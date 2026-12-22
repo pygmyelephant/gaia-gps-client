@@ -240,6 +240,14 @@ def fake_is_id(name_or_id):
 @mock.patch('gaiagps.shell.cookiejar', new=fake_cookiejar)
 @mock.patch.object(apiclient, 'GaiaClient', new=FakeClient)
 class TestShellUnit(unittest.TestCase):
+    def setUp(self):
+        # Date filters and display use the local day of the UTC fixtures.
+        local_zone = datetime.timezone(datetime.timedelta(hours=-7))
+        timezone_patch = mock.patch('tzlocal.get_localzone',
+                                    return_value=local_zone)
+        timezone_patch.start()
+        self.addCleanup(timezone_patch.stop)
+
     def _run(self, cmdline, expect_fail=False):
         out = FakeOutput()
         with mock.patch.multiple('sys', stdout=out, stderr=out, stdin=out):
@@ -945,10 +953,11 @@ class TestShellUnit(unittest.TestCase):
     @mock.patch.object(FakeClient, 'upload_file')
     @mock.patch('gaiagps.util.strip_gpx_extensions')
     def test_upload_strip_gpx_extensions(self, mock_strip, mock_upload):
-        self._run('upload --strip-gpx-extensions /path/to/foo.gpx')
-        mock_strip.assert_called_once_with('/path/to/foo.gpx',
-                                           '/path/to/clean-foo.gpx')
-        mock_upload.assert_called_once_with('/path/to/clean-foo.gpx')
+        source = os.path.join('path', 'to', 'foo.gpx')
+        cleaned = os.path.join('path', 'to', 'clean-foo.gpx')
+        self._run('upload --strip-gpx-extensions %s' % shlex.quote(source))
+        mock_strip.assert_called_once_with(source, cleaned)
+        mock_upload.assert_called_once_with(cleaned)
 
     @mock.patch.object(FakeClient, 'get_object')
     @mock.patch.object(FakeClient, 'upload_file')
@@ -1404,7 +1413,7 @@ class TestShellUnit(unittest.TestCase):
 
     def test_tree(self):
         out = self._run('tree')
-        lines = out.split(os.linesep)
+        lines = out.splitlines()
 
         def level(string):
             for line in lines:

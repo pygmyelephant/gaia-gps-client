@@ -3,7 +3,6 @@
 dist/
 *.egg-info*
 .tox
-doc/build/
 *,cover
 .coverage
 .venv/
