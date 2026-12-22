@@ -8,11 +8,11 @@ from gaiagps import shell
 
 class TestDocSnippetsUnit(unittest.TestCase):
     def _get_invocations(self, filename):
-        key = '  $ gaiagps '
-        with open(filename) as f:
-            return [(i + 1, l[len(key):].strip())
-                    for i, l in enumerate(f.readlines())
-                    if l.startswith(key)]
+        key = '$ gaiagps '
+        with open(filename, encoding='utf-8') as f:
+            return [(i, line[len(key):].strip())
+                    for i, line in enumerate(f, 1)
+                    if line.startswith(key)]
 
     def _doc_file(self, name):
         return os.path.join(
@@ -25,10 +25,10 @@ class TestDocSnippetsUnit(unittest.TestCase):
 
     @mock.patch('gaiagps.apiclient.GaiaClient')
     @mock.patch('gaiagps.shell.command.Command.dispatch')
+    @mock.patch('gaiagps.shell.cookiejar')
     @mock.patch('sys.stdin.fileno')
-    def _test_invocation(self, location, command, mock_fileno, mock_dispatch,
-                         mock_client):
-        # For --user, we will check for is-terminal on stdin
+    def _test_invocation(self, location, command, mock_fileno, mock_cookiejar,
+                         mock_dispatch, mock_client):
         mock_fileno.return_value = -1
 
         # Return an impossible sentinel from any command
@@ -47,7 +47,7 @@ class TestDocSnippetsUnit(unittest.TestCase):
             self._test_invocation('%s:%i' % (filename, number), line)
 
     def test_cli(self):
-        self._test_doc_file('cli.rst')
+        self._test_doc_file('cli.md')
 
     def test_install(self):
-        self._test_doc_file('install.rst')
+        self._test_doc_file('install.md')
